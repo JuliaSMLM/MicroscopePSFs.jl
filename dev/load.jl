@@ -5,8 +5,8 @@ PSF=MicroscopePSFs
 using Plots
 
 
-filename = raw"Y:\Projects\Super Critical Angle Localization Microscopy\ZStack_TIRF_01-10-23\ZStack_psfmodel_zernike_vector_single.h5"
-p,PSFstack,z = PSF.importpsf(filename,"splinePSF",zstage = 1.0)  
+filename = raw"path/to/psf_file.h5"
+p,PSFstack,z = PSF.importpsf(filename,"splinePSF")  
  
 
 psffile = splitext(filename)[1]*".jld2"
@@ -26,7 +26,7 @@ sz = 20
 roi=[(x,y,k) for x=0:sz-1,y=0:sz-1,k=0:0]
 xe = sz/2
 ye = sz/2
-pos = [(x,y,k) for x=xe:xe,y=ye:ye,k=0:0.1:2]
+pos = [(x,y,k) for x=xe:xe,y=ye:ye,k=-1:0.1:1]
 
 #@enter im=PSF.pdfₐ(ip,roi[1],pos[1])
 for j=eachindex(pos)
