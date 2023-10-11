@@ -6,8 +6,8 @@ using Plots
 
 
 filename = raw"path/to/psf_file.h5"
-p,PSFstack,z = PSF.importpsf(filename,"splinePSF")  
- 
+p, PSFstack, z, h = PSF.importpsf(filename,"splinePSF")  
+#p,_,_,_ = PSF.importpsf(filename,"immPSF",zstage=1.0,mvtype="stage")  
 
 psffile = splitext(filename)[1]*".jld2"
 
@@ -26,7 +26,7 @@ sz = 20
 roi=[(x,y,k) for x=0:sz-1,y=0:sz-1,k=0:0]
 xe = sz/2
 ye = sz/2
-pos = [(x,y,k) for x=xe:xe,y=ye:ye,k=-1:0.1:1]
+pos = [(x,y,k) for x=xe:xe,y=ye:ye,k=0:0.1:1]
 
 #@enter im=PSF.pdfₐ(ip,roi[1],pos[1])
 for j=eachindex(pos)
