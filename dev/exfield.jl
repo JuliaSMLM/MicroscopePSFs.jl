@@ -40,9 +40,9 @@ function phase_phi(x)
     return x
 end
 
-fθ = (x) -> phase_theta(x, na, n[1], [0.4, 1.0])
-
-p=PSF.Focusfield(na,λ,n,pixelsize; ksize=128,excitationfield=[1.0,1*im],fθ=fθ) 
+fθ = (x) -> phase_theta(x, na, n[1], [1.0])
+fϕ = (x) -> phase_phi(x)*(1-0.00)
+p=PSF.Focusfield(na,λ,n,pixelsize; ksize=128,excitationfield=[1.0,1*im], fϕ=fϕ, zstage=0.0) 
 
 function focus_gui(na,λ,n,pixelsize)
     imx_xy = Observable{Any}(0.0)
@@ -137,7 +137,7 @@ focus_gui(na,λ,n,pixelsize)
 hx = p.pupilfunctionx.pupil[:,:,1].*exp.(im*p.pupilfunctionx.pupil[:,:,2])
 hy = p.pupilfunctiony.pupil[:,:,1].*exp.(im*p.pupilfunctiony.pupil[:,:,2])
 hz = p.pupilfunctionz.pupil[:,:,1].*exp.(im*p.pupilfunctionz.pupil[:,:,2])
-fig = Figure(resolution = (600, 400))
+fig = Figure(size = (600, 400))
 ax = CM.Axis(fig[1, 1],title="Ex",aspect=1,titlesize=20)
 hm = CM.heatmap!(ax, abs.(hx),colormap=:inferno)
 hidedecorations!(ax)
@@ -156,15 +156,18 @@ hidedecorations!(ax)
 ax = CM.Axis(fig[2, 3],title="Ez",aspect=1,titlesize=20)
 hm = CM.heatmap!(ax, angle.(hz),colormap=:inferno)
 hidedecorations!(ax)
+CM.activate!()
 fig
 
 #simulate PSF
-ringsz = [0.0, 0.51, 1.0]
+#ringsz = [0.0, 0.51, 1.0]
+ringsz = [1]
 fθ = (x) -> phase_theta(x, na, n[1], ringsz) # 3D: [0.42, 0.61, 1.0]
 fϕ = (x) -> phase_phi(x)
 p=PSF.Focusfield(na,λ,n,pixelsize; ksize=128,excitationfield=[1.0,1*im],fθ=fθ,fϕ=fϕ,zstage=0.0) 
 sz=50 
-roi=[(y,x,z) for y=1:sz, x=1:sz, z=0:-0.04:-1.5] 
+#roi=[(y,x,z) for y=1:sz, x=1:sz, z=0:-0.04:-1.5] 
+roi=[(y,x,z) for y=1:sz, x=1:sz, z=0:0] 
 
 pos_emitter = (sz/2+1,sz/2+1,0.0)
 p.electricfield = 'x'
@@ -173,10 +176,10 @@ p.electricfield = 'y'
 imy=PSF.pdf(p,roi,pos_emitter)
 p.electricfield = 'z'
 imz=PSF.pdf(p,roi,pos_emitter)
-imall = imx.+imy.+imz
+imall = imx.+imy.+imz;
 cc = Int(pos_emitter[1])
 #look at psf in x and y polarization
-fig = Figure(resolution = (600, 400))
+fig = Figure(size = (600, 400))
 ax = CM.Axis(fig[1, 1],title="Ex psf",aspect=1)
 hm = CM.heatmap!(ax, imx[cc,:,:],colormap=:inferno)
 hidedecorations!(ax)
