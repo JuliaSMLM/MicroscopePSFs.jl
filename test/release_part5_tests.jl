@@ -27,6 +27,8 @@ part5_fields(p::VectorPupilFunction) = (copy(p.Ex.field), copy(p.Ey.field))
                 @test part5_fields(p) == original
             end
             cp(fixture("standalone"), path; force=true)
+            # An installed package's files are read-only, and cp keeps the mode.
+            chmod(path, 0o644)
             h5open(path, "r+") do f
                 HDF5.delete_attribute(f, "io_version")
             end
