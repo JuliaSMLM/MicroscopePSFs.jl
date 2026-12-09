@@ -5,7 +5,7 @@
     @testset "Review 7a: documented constructor examples" begin
         # Run the actual manual example in its own namespace.
         manual = read(joinpath(root, "docs/src/zernike.md"), String)
-        example = split(split(manual, "## Usage in PSF Models")[2], "```julia\n")[2]
+        example = split(split(manual, "## Usage in PSF Models")[2], r"```julia\r?\n")[2]
         example = first(split(example, "```"))
         sandbox = Module(:ZernikeManualExample)
         Core.eval(sandbox, :(using MicroscopePSFs))
@@ -274,7 +274,8 @@
             h5open(path, "w") do file
                 file["psf"] = values
             end
-            example = replace(example, "path/to/measured_psf.h5" => path)
+            # repr quotes and escapes the path, so a Windows path with backslashes still parses.
+            example = replace(example, "\"path/to/measured_psf.h5\"" => repr(path))
             sandbox = Module(gensym(:MeasuredPSFExample))
             Core.eval(sandbox, :(using MicroscopePSFs))
             # HDF5 is a package dependency, accessed here without another test dependency.
