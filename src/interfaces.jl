@@ -101,7 +101,7 @@ end
 #         psf::AbstractPSF, 
 #         camera::AbstractCamera, 
 #         emitter::AbstractEmitter;
-#         sampling::Integer=2
+#         sampling::Union{Nothing,Integer}=nothing
 #     )
 
 # Calculate integrated pixel values for given PSF, camera geometry, and emitter position. 
@@ -111,7 +111,7 @@ end
 # - `psf`: Point spread function (e.g., AiryPSF, ScalarPSF)
 # - `camera`: Camera geometry defining pixel edges in microns
 # - `emitter`: Emitter with position and intensity
-# - `sampling`: Subpixel sampling factor for integration accuracy (default: 2)
+# - `sampling`: Gauss-Legendre points per pixel axis
 
 # # Returns
 # - Array of pixel values with dimensions [y,x] (matrix indexed [row,col])
@@ -142,6 +142,6 @@ end
 #     psf::AbstractPSF,
 #     camera::AbstractCamera,
 #     emitter::AbstractEmitter;
-#     sampling::Integer=2)
+#     sampling::Union{Nothing,Integer}=nothing)
 #     error("Pixel integration not implemented for $(typeof(psf))")
 # end

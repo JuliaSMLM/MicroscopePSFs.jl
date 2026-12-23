@@ -83,7 +83,7 @@ pixels = integrate_pixels(psf, camera, emitter)
 # Optional parameters for integration
 pixels = integrate_pixels(psf, camera, emitter;
                         support=0.5,    # Limit to 0.5μm radius
-                        sampling=3,     # 3×3 subpixel sampling
+                        sampling=4,     # 4×4 points per pixel
                         threaded=true)  # Use multithreading
 ```
 

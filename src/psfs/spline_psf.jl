@@ -35,12 +35,47 @@ function _sample_psf_2d(psf::AbstractPSF, x_range::AbstractRange, y_range::Abstr
     psf_stack = Array{Float64}(undef, length(y_range), length(x_range))
     for (ix, x) in enumerate(x_range)
         for (iy, y) in enumerate(y_range)
-            psf_stack[iy, ix] = psf(x, y)
+            psf_stack[iy, ix] = supports_3d(psf) ? psf(x, y, 0.0) : psf(x, y)
         end
     end
     
     # Return the raw samples without normalization
     return psf_stack
+end
+
+# --- Light held by a table ---
+
+# Light a unit-photon PSF puts in the whole plane at depth z, or nothing where the model has
+# no simple value (4Pi fringes, analyzers, a PSF type of the user's own).
+_plane_light(::AbstractPSF, z) = nothing
+_plane_light(::Union{GaussianPSF,AiryPSF,ScalarPSF}, z) = 1.0
+_plane_light(psf::VectorPSF, z) = sum(psf.vector_pupils) do pupil
+    Float64(_vector_pupil_energy(apply_defocus!(copy(pupil), z, zero(z))))
+end
+
+_step_area(x_range, y_range) = abs(Float64(step(x_range)) * Float64(step(y_range)))
+
+# A table drops the light outside its square. The tail of any aperture's PSF leaves about 2
+# percent outside ±2 μm at NA 1.4; a tenth or more means the square cuts the spot itself.
+function _warn_dropped_light(psf, stack, x_range, y_range, z_range)
+    held = map(enumerate(z_range)) do (i, z)
+        total = _plane_light(psf, z)
+        isnothing(total) ? 1.0 : sum(view(stack, :, :, i)) * _step_area(x_range, y_range) / total
+    end
+    least, i = findmin(held)
+    least < 0.9 && @warn "This spline table holds $(round(100least; digits=1)) percent of the " *
+        "light at z=$(z_range[i]) μm; images lose the rest. Widen the x and y ranges to keep it"
+    return nothing
+end
+
+# A measured stack in counts per pixel is off from density per μm² by its counts and by the
+# pixel area. The average over planes allows 4Pi fringes and light lost with depth.
+function _warn_stack_scale(stack, x_range, y_range)
+    light = sum(stack) * _step_area(x_range, y_range) / size(stack, 3)
+    0.25 <= light <= 4 || @warn "The planes of this stack integrate to $(round(light; sigdigits=3)), " *
+        "not 1, and images scale with it. Samples are density per μm²: divide each plane by " *
+        "its sum and by the area of one sample" maxlog = 1
+    return nothing
 end
 
 # --- Core constructors for 3D PSFs ---
@@ -55,7 +90,8 @@ end
 Construct a 3D SplinePSF from a PSF stack and coordinate ranges.
 
 # Arguments
-- `psf_stack`: 3D array containing the PSF data with dimensions [y, x, z]
+- `psf_stack`: 3D array containing the PSF data with dimensions [y, x, z], as density per
+  μm²: each plane times the area of one sample sums to 1. Another scale warns.
 - `x_range`: Range of uniformly spaced x coordinates in microns
 - `y_range`: Range of uniformly spaced y coordinates in microns
 - `z_range`: Range of uniformly spaced z coordinates in microns
@@ -67,9 +103,9 @@ Construct a 3D SplinePSF from a PSF stack and coordinate ranges.
 # Examples
 ```julia
 # Create a 3D spline from sampled intensity values
-x_range = y_range = range(-2.0, 2.0, length=41)  # 41×41 lateral samples with 0.1μm spacing
+x_range = y_range = range(-2.0, 2.0, length=81)  # 81×81 lateral samples with 0.05μm spacing
 z_range = range(-1.0, 1.0, length=21)            # 21 axial samples with 0.1μm spacing
-psf_values = zeros(Float64, 41, 41, 21)          # Fill with your PSF values
+psf_values = [GaussianPSF(0.15)(x, y) for y in y_range, x in x_range, z in z_range]
 spline_psf = SplinePSF(psf_values, x_range, y_range, z_range)
 ```
 """
@@ -78,6 +114,7 @@ function SplinePSF(psf_stack::AbstractArray{<:Real,3},
                   y_range::AbstractRange,
                   z_range::AbstractRange;
                   order::Integer=3)
+    _warn_stack_scale(psf_stack, x_range, y_range)
     # Convert ranges to StepRangeLen{Float64} for consistent type
     x_range_f64 = convert(StepRangeLen{Float64}, x_range)
     y_range_f64 = convert(StepRangeLen{Float64}, y_range)
@@ -120,7 +157,8 @@ end
 Construct a 2D SplinePSF from a PSF stack and coordinate ranges.
 
 # Arguments
-- `psf_stack`: 2D array containing the PSF data with dimensions [y, x]
+- `psf_stack`: 2D array containing the PSF data with dimensions [y, x], as density per μm²:
+  the sum times the area of one sample is 1. Another scale warns.
 - `x_range`: Range of uniformly spaced x coordinates in microns
 - `y_range`: Range of uniformly spaced y coordinates in microns
 - `order`: Interpolation order (default: 3 for cubic B-splines)
@@ -141,6 +179,7 @@ function SplinePSF(psf_stack::AbstractArray{<:Real,2},
                   x_range::AbstractRange,
                   y_range::AbstractRange;
                   order::Integer=3)
+    _warn_stack_scale(psf_stack, x_range, y_range)
     # Convert ranges to StepRangeLen{Float64}
     x_range_f64 = convert(StepRangeLen{Float64}, x_range)
     y_range_f64 = convert(StepRangeLen{Float64}, y_range)
@@ -192,12 +231,15 @@ Create a 3D SplinePSF by sampling an existing PSF on a regular grid.
 # Returns
 - `SplinePSF`: A spline interpolation of the sampled PSF
 
+The table is zero outside its ranges. A plane that holds less than 90 percent of its light
+warns; widen `x_range` and `y_range`.
+
 # Example
 ```julia
-# Create a spline from a ScalarPSF with 1µm spacing over 4µm range
+# Create a spline from a ScalarPSF over a 4 μm square and 2 μm of depth
 scalar_psf = ScalarPSF(1.4, 0.532, 1.518)  # NA=1.4, λ=532nm, n=1.518
-x_range = y_range = range(-2.0, 2.0, length=41)
-z_range = range(-1.0, 1.0, length=21)
+x_range = y_range = range(-2.0, 2.0, step=0.05)
+z_range = range(-1.0, 1.0, step=0.1)
 spline_psf = SplinePSF(scalar_psf, x_range, y_range, z_range)
 ```
 """
@@ -208,6 +250,7 @@ function SplinePSF(psf::AbstractPSF,
                   order::Integer=3)
     # Sample the PSF on the grid
     psf_stack = _sample_psf_3d(psf, x_range, y_range, z_range)
+    _warn_dropped_light(psf, psf_stack, x_range, y_range, z_range)
     
     # Create the SplinePSF using the array constructor
     return SplinePSF(psf_stack, x_range, y_range, z_range; order=order)
@@ -239,6 +282,7 @@ function SplinePSF(psf::AbstractPSF,
                   order::Integer=3)
     # Sample the PSF on the grid (at z=0 for 3D PSFs)
     psf_stack = _sample_psf_2d(psf, x_range, y_range)
+    _warn_dropped_light(psf, psf_stack, x_range, y_range, 0.0:0.0)
     
     # Create the SplinePSF using the array constructor
     return SplinePSF(psf_stack, x_range, y_range; order=order)
@@ -259,7 +303,8 @@ Create a SplinePSF with automatically calculated sampling ranges.
 # Arguments
 - `psf`: Source PSF to sample
 - `lateral_range`: Half-width of lateral (xy) sampling range in microns
-- `axial_range`: Half-width of axial (z) sampling range in microns
+- `axial_range`: Half-width of axial (z) sampling range in microns. For a `VectorPSF` whose
+  NA exceeds `n_medium` the range starts at the coverslip, z = 0
 - `lateral_step`: Step size in microns for lateral (xy) sampling (default: 0.05µm = 50nm)
 - `axial_step`: Step size in microns for axial (z) sampling (default: 0.1µm = 100nm)
 - `order`: Interpolation order (default: 3 for cubic)
@@ -286,7 +331,10 @@ function SplinePSF(psf::AbstractPSF;
     # Use the dimension capability instead of probing evaluation exceptions.
     # Create either a 2D or 3D SplinePSF based on the input PSF
     if supports_3d(psf)
-        z_range = range(-axial_range, axial_range, step=axial_step)
+        lowest = _lowest_depth(psf)
+        lowest < axial_range || throw(ArgumentError(
+            "axial_range=$axial_range μm ends below $lowest μm, the lowest depth of this PSF"))
+        z_range = range(max(-axial_range, Float64(lowest)), axial_range, step=axial_step)
         return SplinePSF(psf, x_range, y_range, z_range; order=order)
     else
         return SplinePSF(psf, x_range, y_range; order=order)
@@ -436,7 +484,7 @@ function integrate_pixels!(
         pixel_edges_x::AbstractVector,
         pixel_edges_y::AbstractVector,
         emitter::AbstractEmitter;
-        sampling::Integer = 2,
+        sampling::Union{Nothing,Integer}=nothing,
         threaded::Bool = true
     ) where {T <: Real}
     if supports_3d(psf) && has_z_coordinate(emitter)
@@ -461,7 +509,7 @@ end
         camera::AbstractCamera,
         emitter::AbstractEmitter;
         support::Union{Real,Tuple{<:Real,<:Real,<:Real,<:Real}} = Inf,
-        sampling::Integer=2,
+        sampling::Union{Nothing,Integer}=nothing,
         threaded::Bool=true
     )
 
@@ -474,7 +522,7 @@ Integrate PSF over camera pixels using interpolation.
 - `support`: Region to calculate (default: Inf = full image)
   - If Real: radius in microns around emitter
   - If Tuple: explicit (x_min, x_max, y_min, y_max) in microns
-- `sampling`: Subpixel sampling density for integration accuracy
+- `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
 - `threaded`: Whether to use multi-threading for integration (default: true)
 
 # Returns
@@ -491,7 +539,7 @@ function integrate_pixels(
     camera::AbstractCamera,
     emitter::AbstractEmitter;
     support::Union{Real,Tuple{<:Real,<:Real,<:Real,<:Real}} = Inf,
-    sampling::Integer=2,
+    sampling::Union{Nothing,Integer}=nothing,
     threaded::Bool=true
 )
     # Check for 3D PSF with non-3D emitter
@@ -516,7 +564,7 @@ end
         camera::AbstractCamera,
         emitter::AbstractEmitter;
         support::Union{Real,Tuple{<:Real,<:Real,<:Real,<:Real}} = Inf,
-        sampling::Integer=2,
+        sampling::Union{Nothing,Integer}=nothing,
         threaded::Bool=true
     )
 
@@ -529,7 +577,7 @@ Integrate PSF amplitude (complex) over camera pixels.
 - `support`: Region to calculate (default: Inf = full image)
   - If Real: radius in microns around emitter
   - If Tuple: explicit (x_min, x_max, y_min, y_max) in microns
-- `sampling`: Subpixel sampling density for integration accuracy
+- `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
 - `threaded`: Whether to use multi-threading for integration (default: true)
 
 # Returns
@@ -547,7 +595,7 @@ function integrate_pixels_amplitude(
     camera::AbstractCamera,
     emitter::AbstractEmitter;
     support::Union{Real,Tuple{<:Real,<:Real,<:Real,<:Real}} = Inf,
-    sampling::Integer=2,
+    sampling::Union{Nothing,Integer}=nothing,
     threaded::Bool=true
 )
     # Check for 3D PSF with non-3D emitter

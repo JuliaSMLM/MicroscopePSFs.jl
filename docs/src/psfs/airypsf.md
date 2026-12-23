@@ -52,7 +52,7 @@ Creates an `AiryPSF` that approximates the provided `GaussianPSF`, using the spe
 The Airy pattern has several notable physical properties:
 
 1. **Central Maximum**: Contains 83.8% of the total intensity
-2. **First Minimum**: Occurs at a radius of 1.22λ/NA (the Rayleigh criterion)
+2. **First Minimum**: Occurs at a radius of 0.61λ/NA (the Rayleigh criterion)
 3. **First Ring**: Contains 7.2% of the total intensity
 4. **Subsequent Rings**: Contain decreasing fractions of the intensity
 

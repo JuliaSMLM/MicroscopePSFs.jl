@@ -50,7 +50,10 @@ pupil data, or coefficients determine the PSF element type by promotion.
 With Float32 optics, Float64 coefficients or pupil components produce a Float64 PSF.
 If no pupil, pupil data, or coefficients are supplied, default coefficients are
 Float32 only when all three optical arguments are Float32; otherwise they are Float64.
-A supplied pupil must have finite positive energy inside the circular aperture.
+A supplied pupil must have finite positive energy inside the circular aperture, and must have been
+made for the same NA, wavelength and index. Give at most one of `pupil`, `pupil_data` and
+`zernike_coeffs`. The keyword form normalizes a copy of the pupil; the positional
+`ScalarPSF(nₐ, λ, n, pupil)` stores it as given and refuses one whose energy is not 1.
 
 ## Pupil sampling and field of view
 
@@ -60,7 +63,8 @@ the actual pupil grid size. A larger `grid_size` widens this field.
 For NA 1.4, wavelength 0.6 microns, and grid 128, `L ≈ 27.21` microns and
 `L/2 ≈ 13.61` microns. `support=Inf` selects the whole camera; explicit support
 and spline sampling ranges may extend beyond the field.
-Increasing `grid_size` also improves defocused intensity accuracy.
+Increasing `grid_size` also improves defocused intensity accuracy and extends the defocus the grid
+resolves; see [Numerical Range](../conventions.md#Numerical-Range).
 
 For NA 1.4, wavelength 0.6 microns, index 1.518, and 0.5 rad RMS astigmatism
 (`zc.phase[6] = 0.5`), the following maximum absolute intensity errors were

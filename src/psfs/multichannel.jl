@@ -46,6 +46,11 @@ amplitude(p::PlanePSF, x::Real, y::Real, z::Real) =
 dipole_fields(p::PlanePSF, x::Real, y::Real, z::Real) =
     dipole_fields(p.psf, x, y, _float_coordinate(z) + p.dz)
 
+# What pixel integration asks of a PSF, read through the wrappers.
+_lateral_scale(p::PlanePSF) = _lateral_scale(p.psf)
+_lowest_depth(p::PlanePSF) = _lowest_depth(p.psf) - p.dz
+_psf_dipole(p::PlanePSF) = _psf_dipole(p.psf)
+
 _n_components(::AbstractPSF) = 0
 _n_components(::ScalarPSF) = 1
 _n_components(::VectorPSF) = 2
@@ -85,6 +90,9 @@ struct AnalyzerPSF{T, P <: AbstractPSF} <: Abstract3DPSF{T}
     end
 end
 _n_components(p::AnalyzerPSF) = _n_components(p.psf)
+_lateral_scale(p::AnalyzerPSF) = _lateral_scale(p.psf)
+_lowest_depth(p::AnalyzerPSF) = _lowest_depth(p.psf)
+_psf_dipole(p::AnalyzerPSF) = _psf_dipole(p.psf)
 (p::AnalyzerPSF)(x::Real, y::Real, z::Real) =
     sum(abs2(E[p.component]) for E in dipole_fields(p.psf, x, y, z))
 function dipole_fields(p::AnalyzerPSF, x::Real, y::Real, z::Real)
@@ -211,6 +219,8 @@ struct FourPiPSF{T, A <: AbstractPSF, B <: AbstractPSF} <: Abstract3DPSF{T}
     end
 end
 _n_components(p::FourPiPSF) = _n_components(p.top)
+_lateral_scale(p::FourPiPSF) = min(_lateral_scale(p.top), _lateral_scale(p.bottom))
+_psf_dipole(p::FourPiPSF) = _psf_dipole(p.top)
 function dipole_fields(p::FourPiPSF, x::Real, y::Real, z::Real)
     # An integer z becomes floating point first: negating an unsigned z would wrap.
     z = _float_coordinate(z)
@@ -238,9 +248,9 @@ end
 
 """
     integrate_pixels_amplitude(psf::Union{PlanePSF,AnalyzerPSF,FourPiPSF}, camera, emitter;
-                               support=Inf, sampling=2, threaded=true)
+                               support=Inf, sampling=nothing, threaded=true)
     integrate_pixels_amplitude(psf::Union{PlanePSF,AnalyzerPSF,FourPiPSF}, camera, emitters;
-                               support=Inf, sampling=2, threaded=true)
+                               support=Inf, sampling=nothing, threaded=true)
 
 Integrate wrapper field amplitudes while preserving vector polarization components.
 
@@ -250,7 +260,7 @@ Integrate wrapper field amplitudes while preserving vector polarization componen
 - `emitter` or `emitters`: One emitter or a vector of emitters, summed coherently.
 - `support`: Scalar wrappers retain the generic support options. Vector wrappers
   require `Inf`, as for `VectorPSF` integration without a support keyword.
-- `sampling`: Subpixel samples per dimension (default 2).
+- `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size).
 - `threaded`: Enable threaded integration (default true).
 
 # Returns
@@ -272,7 +282,7 @@ function integrate_pixels_amplitude(
     psf::Union{PlanePSF,AnalyzerPSF,FourPiPSF}, camera::AbstractCamera,
     emitter::AbstractEmitter;
     support::Union{Real,Tuple{<:Real,<:Real,<:Real,<:Real}}=Inf,
-    sampling::Integer=2, threaded::Bool=true
+    sampling::Union{Nothing,Integer}=nothing, threaded::Bool=true
 )
     return integrate_pixels_amplitude(psf, camera.pixel_edges_x, camera.pixel_edges_y,
         emitter; support=support, sampling=sampling, threaded=threaded)
@@ -282,7 +292,7 @@ function integrate_pixels_amplitude(
     psf::Union{PlanePSF,AnalyzerPSF,FourPiPSF}, camera::AbstractCamera,
     emitters::Vector{<:AbstractEmitter};
     support::Union{Real,Tuple{<:Real,<:Real,<:Real,<:Real}}=Inf,
-    sampling::Integer=2, threaded::Bool=true
+    sampling::Union{Nothing,Integer}=nothing, threaded::Bool=true
 )
     return integrate_pixels_amplitude(psf, camera.pixel_edges_x, camera.pixel_edges_y,
         emitters; support=support, sampling=sampling, threaded=threaded)

@@ -342,7 +342,7 @@ using ForwardDiff
         reference = integrate_pixels(
             spline, edges, edges, Emitter3D(0.0, 0.0, 0.0, 1000.0); threaded = false
         )
-        @test sum(reference) ≈ 156.065 atol = 0.0005 rtol = 0
+        @test sum(reference) ≈ 1000π * erf(0.2)^2 rtol = 1.0e-4
         for threaded in (false, true)
             image = @test_logs integrate_pixels(spline, edges, edges, emitter; threaded)
             @test image == reference

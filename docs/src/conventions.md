@@ -26,9 +26,16 @@ When generating PSF images with `integrate_pixels`:
 
 PSF models use the following normalization conventions:
 
-- **PSF evaluation**: PSF intensity is normalized to integrate to 1.0 over the entire $x,y$ plane
+- **PSF evaluation**: PSF intensity is normalized to integrate to 1.0 over the entire $x,y$ plane.
+  The exception is a `VectorPSF` whose NA exceeds the sample index `n_medium`: it is normalized
+  for an emitter at the coverslip, z = 0. Part of that light reaches the objective only from
+  within a fraction of a wavelength of the glass, so deeper emitters give less than 1. For NA
+  1.49, wavelength 0.6 μm and a sample index of 1.33, the total is 0.64 at z = 0.2 μm and 0.54 at 1 μm
 - **Amplitude**: Complex amplitudes are normalized such that `|amplitude|²` gives the normalized intensity
-- **Camera images**: Images generated with `integrate_pixels` contain actual photon counts based on emitter.photons
+- **Camera images**: Images generated with `integrate_pixels` contain actual photon counts based on
+  emitter.photons, which is the number of photons collected when the PSF integrates to 1
+- **Pixel values**: A pixel value is the PSF integrated over the pixel, times emitter.photons; see
+  [Pixel Integration](interface.md)
 
 ## Aberrations
 
@@ -63,17 +70,44 @@ The PSFs are checked over this range:
 | Gaussian σ | 0.01 to 10 μm |
 | Positions and pixel edges | within 10⁴ μm (1 cm) of the origin |
 | Pixel size | at least 10⁻³ μm (1 nm) |
-| Axial position z | within 100 μm of focus; see below for a `VectorPSF` |
+| Axial position z | within the depth the pupil grid resolves, a few μm at high NA; see below |
 | Photons per emitter | up to 10¹² |
 
-Inside it, every PSF gives finite, non-negative intensities for `Float32`, `Float64` and
+A wavelength or a Gaussian σ outside its range is refused: a length given in nanometers falls there.
+
+Inside the ranges, every PSF gives finite, non-negative intensities for `Float32`, `Float64` and
 integer inputs and any mix of them.
+
+A `ScalarPSF` or `VectorPSF` sums over a grid of pupil samples, and defocus turns the phase from
+one sample to the next. The sum resolves a defocus up to
+
+```math
+|z| = \frac{(N - 1)\,\lambda}{8\,\mathrm{NA}\,\tan\theta}, \qquad \sin\theta = 0.95\,\mathrm{NA}/n
+```
+
+with N the `grid_size` and n the sample index; when the NA exceeds the sample index, sin θ is
+0.95. There the phase turns by a quarter cycle per sample at 95 percent of the aperture. A `VectorPSF`
+adds the opposite turn from `z_stage`, so moving the focal plane to the emitter extends the depth.
+Evaluation beyond the limit warns once and names the `grid_size` that resolves it. For a wavelength of
+0.6 μm and the default grid of 128:
+
+| Model | NA | Sample index | Limit |
+|:------|:---|:-------------|:------|
+| `ScalarPSF` | 1.4 | 1.518 | 3.7 μm |
+| `ScalarPSF` | 1.2 | 1.33 | 4.8 μm |
+| `ScalarPSF` | 0.8 | 1.0 | 10 μm |
+| `VectorPSF`, `z_stage = 0` | 1.4 | 1.33 | 2.2 μm |
+
+Against direct integration of the same models, the largest error within 1.5 to 2 μm of the axis, as a
+share of the brightest value in the plane, was 1 to 4 percent at z = 1 μm and 5 to 13 percent at the limit. It
+grows quickly beyond, and the image stops resembling a PSF at a few times the limit.
 
 For a `VectorPSF`, z is the emitter's depth above the coverslip, not a defocus. When the
 numerical aperture exceeds the sample's refractive index (`n_medium`), the pupil carries
-evanescent waves, which decay above the coverslip and grow without bound below it; such a
-PSF is in range only for depths from 0 to 100 μm, counting a `PlanePSF` offset in the depth.
-A `FourPiPSF` refuses such arms, since its mirrored arm sees the negative depth.
+evanescent waves, which decay above the coverslip and would grow without bound below it, making
+light. Such a PSF refuses depths below 0, counting a `PlanePSF` offset in the depth; to focus
+elsewhere, set `z_stage`. A `FourPiPSF` refuses such arms, since its mirrored arm sees the
+negative depth.
 
 Pixel integration converts integer pixel edges, emitter positions (x, y and z), support radii
 and photon counts to floating point before any arithmetic. There, fixed-width integers such as
@@ -90,8 +124,8 @@ of the PSF; the interpolated intensity is cut off at zero there.
 
 `Float32` results carry `Float32` rounding, which grows with the size of the intermediate
 values: the defocus phase, about 2π z n / λ, and positions far from the origin. For
-example, an all-`Float32` scalar PSF at 100 μm of defocus differed from `Float64` by 0.24
-percent of the image peak, and a `Float32` position 1 cm from the origin, which resolves
+example, an all-`Float32` scalar PSF of NA 1.4 stayed within 0.005 percent of the image peak of the
+`Float64` one to 5 μm of defocus, and a `Float32` position 1 cm from the origin, which resolves
 only about 1 nm, moved the image of a PSF a few nanometers wide by up to 2 percent. Use
 `Float64` where that matters.
 

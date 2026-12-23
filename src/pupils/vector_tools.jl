@@ -126,7 +126,7 @@ Calculate total axial phase from defocus.
 
 # Arguments
 - `z`: Emitter position relative to the coverslip (depth above the coverslip in μm)
-- `z_stage`: Distance the sample stage was moved away from the nominal focal plane at the coverslip (μm)
+- `z_stage`: Distance the sample stage was moved toward the objective (μm)
 - `kz_medium`: z-component of wave vector in sample medium
 - `kz_coverslip`: z-component of wave vector in coverslip; ignored by this function
 - `kz_immersion`: z-component of wave vector in immersion medium

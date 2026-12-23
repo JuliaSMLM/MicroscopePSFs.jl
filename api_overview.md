@@ -65,7 +65,7 @@ struct VectorPSF{T} <: Abstract3DPSF{T}
     λ::T                            # Wavelength in microns
     dipole::DipoleVector{T}         # Dipole orientation
     pupil::VectorPupilFunction{T}   # Vector pupil function
-    z_stage::T                      # Stage position offset
+    z_stage::T                      # Distance the stage was moved toward the objective (μm)
     # ... (internal fields)
 end
 ```
@@ -120,6 +120,12 @@ The scalar default takes about four times the evaluation time of grid 64;
 see the ScalarPSF guide for measured cases.
 All-Float32 ScalarPSF, AiryPSF, and GaussianPSF inputs produce Float32 values.
 SplinePSF evaluation returns NaN for nonfinite coordinates.
+
+A pixel value is the PSF integrated over the pixel. `sampling` is the number of Gauss-Legendre
+points per pixel axis; the default follows from the pixel size and λ/NA, at least 3.
+Wavelengths outside 0.1 to 10 μm and Gaussian widths outside 0.01 to 10 μm are refused.
+A `VectorPSF` with `nₐ > n_medium` refuses emitters below the coverslip (z < 0); use `z_stage`
+to move the focal plane. A `DipoleEmitter3D` must have the dipole of the PSF.
 
 Gaussian pixel integration uses exact erf differences for any `sampling`,
 including explicit pixel edges and multiple emitters. Values are photon counts:
@@ -263,7 +269,7 @@ emitter = DipoleEmitter3D(5.0, 5.0, 0.0, 1000.0, dipole_x)
 image_x = integrate_pixels(psf_x, camera, emitter)
 
 emitter_z = DipoleEmitter3D(5.0, 5.0, 0.0, 1000.0, dipole_z)
-image_z = integrate_pixels(psf_z, camera, emitter)
+image_z = integrate_pixels(psf_z, camera, emitter_z)
 ```
 
 ### 4. Performance Optimization with Splines

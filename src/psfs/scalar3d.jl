@@ -15,10 +15,11 @@ Create a scalar 3D PSF with the specified optical parameters.
 - `n`: Refractive index of the medium
 
 The numerical aperture must satisfy `nₐ <= n`, including positional construction
-with a supplied pupil.
+with a supplied pupil. The positional `ScalarPSF(nₐ, λ, n, pupil)` stores the pupil as given
+and refuses one whose energy is not 1.
 
 # Keyword Arguments
-- `pupil`: Optional pre-created PupilFunction; a normalized copy is stored, and the given
+- `pupil`: Optional pre-created PupilFunction for the same `nₐ`, `λ` and `n`; a normalized copy is stored, and the given
   pupil is not changed
 - `pupil_data`: Optional complex matrix to initialize the pupil function
 - `zernike_coeffs`: Optional ZernikeCoefficients for aberrations
@@ -38,7 +39,7 @@ Evaluate intensity with `psf(x, y, z)`, the squared magnitude of the complex
 field at coordinates in microns relative to the emitter.
 
 # Notes
-- Exactly one of `pupil`, `pupil_data`, or `zernike_coeffs` should be provided
+- At most one of `pupil`, `pupil_data`, and `zernike_coeffs` may be given
 - If none are provided, creates an unaberrated pupil
 - The constructed PSF stores Zernike coefficients converted to its element type
 - Evaluation returns Float32 for a `ScalarPSF{Float32}` with Float32 x, y, and z.
@@ -72,6 +73,9 @@ function ScalarPSF(
                                   "This is a physical constraint since NA = n·sin(θ). " *
                                   "Consider using VectorPSF for proper handling of index mismatch."))
     
+    count(!isnothing, (pupil, pupil_data, zernike_coeffs)) <= 1 || throw(ArgumentError(
+        "pupil, pupil_data and zernike_coeffs each give the whole pupil; supply one of them"))
+
     T = nₐ isa Float32 && λ isa Float32 && n isa Float32 ? Float32 : Float64
     pupil_func = if !isnothing(pupil)
         copy(pupil)    # normalized below; the caller's pupil is left as given

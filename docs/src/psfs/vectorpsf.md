@@ -10,7 +10,7 @@ $$PSF(x - x_i, y - y_i, z_i, z_s) = \sum_{m=x,y} \sum_{n=p_x, p_y, p_z} |F[h(k_x
 
 Where:
 -  $(x_i, y_i, z_i)$ is the emitter position where $z_i$ represents the depth above the coverslip
--  $z_s$ is the distance the sample stage was moved from nominal focus
+-  $z_s$ is the distance the sample stage was moved toward the objective from nominal focus
 -  $F$ denotes the Fourier transform operation 
 -  $h(k_x, k_y)$ is the complex pupil function incorporating aberrations 
 -  $w_{m,n}$ represents electric field components at the pupil plane
@@ -40,12 +40,14 @@ VectorPSF(nₐ::Real, λ::Real, dipole::DipoleVector;
 
 The numerical aperture must satisfy `nₐ <= n_immersion`.
 
-- `base_pupil`: Optional base aberration pupil function (default: none)
-- `base_zernike`: Zernike coefficients for aberrations (default: none)
+- `base_pupil`: Optional base aberration pupil function, made for the same NA and wavelength and
+  one of the three refractive indices (default: none)
+- `base_zernike`: Zernike coefficients for aberrations; not together with `base_pupil` (default: none)
 - `n_medium`: Refractive index of the sample medium (default: 1.33, water)
 - `n_immersion`: Refractive index of the immersion medium (default: 1.52, oil)
 - `n_coverslip`: Refractive index of the coverslip (default: 1.52, glass)
-- `z_stage`: Distance the sample stage was moved (μm) (default: 0.0)
+- `z_stage`: Distance the sample stage was moved toward the objective (μm) (default: 0.0). It
+  moves the focal plane from the coverslip into the sample
 - `grid_size`: Generated pupil grid size (default: 128); a supplied `base_pupil`
   retains its own grid
 
@@ -55,6 +57,20 @@ the actual pupil grid size. A larger `grid_size` widens this field.
 For NA 1.4, wavelength 0.6 microns, and grid 128, `L ≈ 27.21` microns and
 `L/2 ≈ 13.61` microns. `support=Inf` selects the whole camera; explicit support
 and spline sampling ranges may extend beyond the field.
+
+## Depth and the coverslip
+
+`z` is the emitter's depth above the coverslip. When the NA exceeds `n_medium`, as for an oil objective
+and a watery sample, z must not be negative: the light past the critical angle decays away from
+the coverslip and would grow below it. The PSF integrates to 1 over the plane at z = 0 and to less
+above it. To image an emitter in focus or on either side of focus, keep its depth and set
+`z_stage`:
+
+```julia
+# An emitter 1 μm deep, with the focal plane near it
+psf = VectorPSF(1.4, 0.6; n_medium=1.33, z_stage=1.0)
+intensity = psf(0.0, 0.0, 1.0)
+```
 
 ## Pupil sampling and high-NA accuracy
 
@@ -101,6 +117,10 @@ psf = VectorPSF(1.4, 0.532, dipole_xy, n_medium=1.33)
 # No dipole specification required - uses incoherent average of x, y, z dipoles
 psf = VectorPSF(1.4, 0.532, n_medium=1.33)
 ```
+
+A `DipoleEmitter3D` carries an orientation of its own, and it must be the PSF's: `integrate_pixels`
+refuses another orientation, and refuses a `DipoleEmitter3D` for a rotating dipole or any PSF without
+a fixed one. An `Emitter3D` takes the orientation of the PSF.
 
 The rotating dipole model represents a freely rotating fluorophore by calculating the incoherent sum of three orthogonal dipole orientations.
 

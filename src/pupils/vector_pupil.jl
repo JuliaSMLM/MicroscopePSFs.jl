@@ -28,7 +28,7 @@ struct VectorPupilFunction{T<:AbstractFloat}
         n_coverslip::Real, n_immersion::Real, Ex::PupilFunction, Ey::PupilFunction)
         # Validation
         nₐ > 0 || throw(ArgumentError("Numerical aperture must be positive"))
-        λ > 0 || throw(ArgumentError("Wavelength must be positive"))
+        _check_wavelength(λ)
         n_medium > 0 || throw(ArgumentError("n_medium must be positive"))
         n_coverslip > 0 || throw(ArgumentError("n_coverslip must be positive"))
         n_immersion > 0 || throw(ArgumentError("n_immersion must be positive"))
@@ -264,12 +264,13 @@ Fourier transform yields the field at emitter depth `z` and stage position `z_st
 # Arguments
 - `vp`: Vector pupil function to modify
 - `z`: Emitter depth above the coverslip (μm)
-- `z_stage`: Distance the stage was moved from the nominal focal plane (μm, default 0)
+- `z_stage`: Distance the stage was moved toward the objective (μm, default 0)
 
 # Returns
 - The modified `vp`
 """
 function apply_defocus!(vp::VectorPupilFunction, z::Real, z_stage::Real=zero(z))
+    _check_depth(z, _lowest_depth(vp.nₐ, vp.n_medium))
     grid_size = size(vp.Ex.field, 1)
     kmax_val = vp.nₐ / vp.λ
     kpixel = 2 * kmax_val / (grid_size - 1)

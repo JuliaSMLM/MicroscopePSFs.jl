@@ -12,7 +12,7 @@ A Julia package for working with microscope Point Spread Functions (PSFs). This 
 - Multiple PSF implementations (2D and 3D models)
 - Integration with camera geometry via the SMLMData.jl package
 - Complex field amplitude calculations for coherent optics
-- Flexible pixel integration with adjustable sampling density
+- Pixel values that are the PSF integrated over the pixel, with an adjustable number of points
 - Zernike polynomial tools for wavefront modeling
 - Support for dipole emitters and polarization effects
 

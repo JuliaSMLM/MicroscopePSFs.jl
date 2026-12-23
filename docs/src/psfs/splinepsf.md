@@ -70,7 +70,8 @@ SplinePSF(psf::AbstractPSF;
 - `x_range`, `y_range`, `z_range`: Coordinate ranges for the grid points
 - `order`: Interpolation order (default: 3 for cubic B-splines)
 - `lateral_range`: Half-width of lateral (xy) sampling range in microns
-- `axial_range`: Half-width of axial (z) sampling range in microns
+- `axial_range`: Half-width of axial (z) sampling range in microns. For a `VectorPSF` whose NA
+  exceeds `n_medium` the range starts at the coverslip, z = 0
 - `lateral_step`: Step size in microns for lateral sampling
 - `axial_step`: Step size in microns for axial sampling
 
@@ -101,8 +102,8 @@ Creating a SplinePSF:
 scalar_psf = ScalarPSF(1.4, 0.532, 1.518)
 
 # Define coordinate sampling grid
-x_range = y_range = range(-2.0, 2.0, step=0.1)  # μm, 0.1μm step size
-z_range = range(-2.0, 2.0, step=0.2)  # μm, 0.2μm step size
+x_range = y_range = range(-2.0, 2.0, step=0.05)  # μm, 0.05μm step size
+z_range = range(-1.0, 1.0, step=0.1)  # μm, 0.1μm step size
 
 # Create a spline representation (this step may take time)
 spline_psf = SplinePSF(scalar_psf, x_range, y_range, z_range)
@@ -111,9 +112,23 @@ spline_psf = SplinePSF(scalar_psf, x_range, y_range, z_range)
 spline_psf_auto = SplinePSF(scalar_psf, 
                            lateral_range=2.0, 
                            axial_range=1.0,
-                           lateral_step=0.1, 
-                           axial_step=0.2)
+                           lateral_step=0.05, 
+                           axial_step=0.1)
 ```
+
+The steps set the accuracy. For the PSF above, lateral and axial steps of 0.05 and 0.1 μm keep the
+table within 0.2 percent of the peak; steps of 0.1 and 0.2 μm give errors of about 2 percent of the peak,
+and 9 percent in its slope.
+
+The table is zero outside its ranges, so light that falls outside the square is missing from every
+image. Construction warns when a plane holds less than 90 percent of the light of the PSF. Share of
+the light held, for NA 1.4, wavelength 0.6 μm and index 1.518:
+
+| Half-width of the square | z = 0 | z = 0.5 μm | z = 1 μm |
+|:------|:---|:---|:---|
+| 1 μm | 96% | 92% | 71% |
+| 2 μm (default) | 98% | 98% | 95% |
+| 4 μm | 99% | 99% | 99% |
 
 Nonfinite evaluation coordinates return NaN in both 2D and 3D. Finite
 coordinates outside the sampled range return zero.
@@ -133,7 +148,8 @@ coordinates outside the sampled range return zero.
 
 SplinePSF can be used with experimentally measured PSF data:
 
-This example reads an HDF5 dataset named `psf`, stored in `[y, x, z]` order.
+This example reads an HDF5 dataset named `psf`, stored in `[y, x, z]` order. It holds the counts
+of a bead in each pixel, with the background subtracted.
 
 ```julia
 # Define physical coordinates for the experimental PSF
@@ -153,9 +169,21 @@ x_range = range(-(x_center) * pixel_size, (nx-x_center-1) * pixel_size, length=n
 y_range = range(-(y_center) * pixel_size, (ny-y_center-1) * pixel_size, length=ny)
 z_range = range(-(z_center) * z_step, (nz-z_center-1) * z_step, length=nz)
 
+# A SplinePSF holds density per μm²: divide each plane by its sum and by the pixel area
+density = measured_psf ./ sum(measured_psf; dims=(1, 2)) ./ pixel_size^2
+
 # Create the SplinePSF
-experimental_psf = SplinePSF(measured_psf, x_range, y_range, z_range)
+experimental_psf = SplinePSF(density, x_range, y_range, z_range)
 ```
+
+The samples are already integrated over the camera's pixel, so an image with that pixel size takes
+one value per pixel. The default would integrate over the pixel a second time.
+
+```julia
+image = integrate_pixels(experimental_psf, camera, emitter; sampling=1)
+```
+
+Dividing by the sum counts as one photon the light that falls inside the measured square.
 
 ## Limitations
 

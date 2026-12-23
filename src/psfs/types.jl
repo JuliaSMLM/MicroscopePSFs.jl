@@ -19,18 +19,17 @@ abstract type Abstract2DPSF{T<:AbstractFloat} <: AbstractPSF end
 """
     GaussianPSF{T<:AbstractFloat} <: Abstract2DPSF{T}
 
-Isotropic 2D Gaussian PSF. The width `σ` must be finite and strictly positive.
+Isotropic 2D Gaussian PSF. The width `σ` must lie from 0.01 to 10 microns.
 
 # Fields
-- `σ`: Standard deviation in physical units (typically microns)
+- `σ`: Standard deviation in microns
 """
 struct GaussianPSF{T<:AbstractFloat} <: Abstract2DPSF{T}
     σ::T
 
     function GaussianPSF{T}(σ::Real) where {T<:AbstractFloat}
         width = T(σ)
-        isfinite(width) && width > 0 || throw(ArgumentError(
-            "Gaussian width σ must be finite and positive; supply σ > 0"))
+        _check_micron_length("Gaussian width σ", width, 0.01, 10)
         return new{T}(width)
     end
 end
@@ -63,7 +62,7 @@ struct AiryPSF{T<:AbstractFloat} <: Abstract2DPSF{T}
     function AiryPSF(nₐ::Real, λ::Real)
         T = float(promote_type(typeof(nₐ), typeof(λ)))
         nₐ > 0 || throw(ArgumentError("Numerical aperture must be positive"))
-        λ > 0 || throw(ArgumentError("Wavelength must be positive"))
+        _check_wavelength(λ)
         ν = 2T(π) * nₐ / λ
         new{T}(T(nₐ), T(λ), ν)
     end
@@ -103,19 +102,21 @@ struct ScalarPSF{T} <: Abstract3DPSF{T}
     function ScalarPSF(nₐ::Real, λ::Real, n::Real, pupil::PupilFunction, zernike_coeffs::Union{Nothing, ZernikeCoefficients}=nothing)
         T = promote_type(typeof(nₐ), typeof(λ), typeof(n), real(eltype(pupil.field)))
         nₐ > 0 || throw(ArgumentError("NA must be positive"))
-        λ > 0 || throw(ArgumentError("wavelength must be positive"))
         n > 0 || throw(ArgumentError("refractive index must be positive"))
         n >= nₐ || throw(
             ArgumentError(
                 "Numerical aperture nₐ=$nₐ must be <= refractive index n=$n"
             )
         )
-        scale = _pupil_field_scale(pupil)
-        isfinite(scale) && scale > 0 || throw(
-            ArgumentError(
-                "Pupil field scale=$scale must be finite and > 0 inside the aperture"
-            )
-        )
+        _same_optics(pupil.nₐ, nₐ) && _same_optics(pupil.λ, λ) && _same_optics(pupil.n, n) ||
+            throw(ArgumentError(
+                "The pupil was made for NA=$(pupil.nₐ), λ=$(pupil.λ), n=$(pupil.n), not for " *
+                "the NA=$nₐ, λ=$λ, n=$n given; build it for these optics"))
+        energy = _pupil_energy(pupil)
+        isapprox(energy, 1; atol=0.01) || throw(ArgumentError(
+            "The pupil's energy is $energy, not 1, so images would hold $energy times the " *
+            "photons. ScalarPSF(nₐ, λ, n; pupil) normalizes a copy; " *
+            "MicroscopePSFs.normalize!(pupil) normalizes it in place"))
         zc = zernike_coeffs
         if !isnothing(zc) && !(zc isa ZernikeCoefficients{T})
             zc = ZernikeCoefficients(T.(zc.mag), T.(zc.phase))
@@ -137,7 +138,7 @@ Allows direct manipulation of pupil function for custom aberrations.
 - `n_coverslip::T`: Cover slip refractive index
 - `n_immersion::T`: Immersion medium refractive index
 - `dipole::DipoleVector{T}`: Dipole orientation
-- `z_stage::T`: Distance the sample stage was moved away from the nominal focal plane at the coverslip (μm)
+- `z_stage::T`: Distance the sample stage was moved toward the objective (μm)
 - `vector_pupils::Vector{VectorPupilFunction{T}}`: Vector of pupil functions containing field components.
   For a single dipole, this contains one pupil. For a rotating dipole, it contains three pupils
   for x, y, and z orientations.
