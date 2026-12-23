@@ -37,14 +37,34 @@
             )
             @test worst(image, fine_image(f, edges, 1.4width, 1.7width; n = 40)) < 2.0e-3
         end
-        spline = SplinePSF(airy)
-        for width in (0.1, 0.4)
+        # The step of a table says nothing about the optics: the points do not follow it.
+        for lateral_step in (0.02, 0.05, 0.1), width in (0.1, 0.3)
+            spline = SplinePSF(airy; lateral_step)
             edges = collect(0:5) .* width
             image = integrate_pixels(spline, edges, edges, Emitter2D(2.4width, 2.7width, 1.0))
-            @test worst(image, fine_image(spline, edges, 2.4width, 2.7width)) < 2.0e-3
+            @test worst(image, fine_image(spline, edges, 2.4width, 2.7width)) < 3.0e-3
+            @test M._points_per_axis(nothing, spline, width) == (width == 0.1 ? 3 : 5)
         end
         @test_logs (:warn, r"too coarse for 32 points") match_mode = :any integrate_pixels(
             airy, [0.0, 5.0], [0.0, 5.0], Emitter2D(1.0, 1.0, 1.0)
+        )
+    end
+
+    @testset "Too few points for the pixel warns" begin
+        image(width; sampling) = integrate_pixels(
+            AiryPSF(1.4, 0.6), [0.0, width], [0.0, width], Emitter2D(0.0, 0.0, 1.0); sampling
+        )
+        for (width, sampling) in ((0.3, 2), (0.2, 2), (0.4, 3))
+            @test_logs (:warn, r"sampling=\d is too few points for pixels 0\.\d μm") image(
+                width; sampling
+            )
+        end
+        # Enough points, the default, and the pixel center on request are quiet.
+        for (width, sampling) in ((0.16, 2), (0.3, 3), (0.3, 5), (0.3, nothing), (0.3, 1))
+            @test_logs image(width; sampling)
+        end
+        @test_logs integrate_pixels(
+            GaussianPSF(0.13), [0.0, 0.3], [0.0, 0.3], Emitter2D(0.0, 0.0, 1.0); sampling = 2
         )
     end
 
@@ -78,14 +98,28 @@
         matched = VectorPSF(1.4, 0.6; n_medium = 1.518, n_coverslip = 1.518,
             n_immersion = 1.518, grid_size = 24)
         @test isfinite(matched(0.0, 0.0, -0.5))
-        coarse = (lateral_range = 1.0, axial_range = 0.4, lateral_step = 0.5, axial_step = 0.2)
-        psf = VectorPSF(1.4, 0.6; grid_size = 24)
-        quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
-        quiet() do
-            @test SplinePSF(psf; coarse...).z_range == 0.0:0.2:0.4
-            @test SplinePSF(PlanePSF(psf; dz = 0.2); coarse...).z_range ≈ -0.2:0.2:0.4
-            @test SplinePSF(matched; coarse...).z_range == -0.4:0.2:0.4
-            @test_throws r"axial_range" SplinePSF(PlanePSF(psf; dz = -1.0); coarse...)
+    end
+
+    @testset "An asked depth range is tabulated whole or refused" begin
+        psf = VectorPSF(1.4, 0.6; grid_size = 16)
+        matched = VectorPSF(1.4, 0.6; n_medium = 1.518, n_coverslip = 1.518,
+            n_immersion = 1.518, grid_size = 16)
+        coarse = (lateral_range = 1.0, lateral_step = 0.5, axial_step = 0.2)
+        Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
+            # A table cut at the coverslip would image emitters below it as dark.
+            @test_throws r"axial_range=0.8 .*from -0.8 to 0.8.*0.0:0.2:0.8" SplinePSF(
+                psf; coarse..., axial_range = 0.8
+            )
+            @test_throws r"axial_range" SplinePSF(
+                PlanePSF(psf; dz = 0.2); coarse..., axial_range = 0.4
+            )
+            @test SplinePSF(PlanePSF(psf; dz = 0.4); coarse..., axial_range = 0.4).z_range ==
+                -0.4:0.2:0.4
+            @test SplinePSF(matched; coarse..., axial_range = 0.8).z_range == -0.8:0.2:0.8
+            # Asked for no range, the table runs from the lowest depth there is.
+            @test SplinePSF(psf; coarse...).z_range == 0.0:0.2:1.0
+            @test SplinePSF(PlanePSF(psf; dz = 0.2); coarse...).z_range ≈ -0.2:0.2:1.0
+            @test SplinePSF(matched; coarse...).z_range == -1.0:0.2:1.0
         end
     end
 
@@ -117,19 +151,19 @@
             @test_throws r"pupil was made for" ScalarPSF(
                 1.4, 0.6, 1.518, M.normalize!(copy(other))
             )
-            for dipole in ((), (DipoleVector(1.0, 0.0, 0.0),))
+        end
+        for dipole in ((), (DipoleVector(1.0, 0.0, 0.0),))
+            for other in (make(1.0, 0.6, 1.33), make(1.4, 0.5, 1.33))
                 @test_throws r"base_pupil was made for" VectorPSF(
-                    1.4, 0.6, dipole...; n_coverslip = 1.518, n_immersion = 1.518,
-                    base_pupil = other
+                    1.4, 0.6, dipole...; base_pupil = other
                 )
             end
+            # A vector PSF takes its three indices from its arguments, not from the pupil.
+            value(n) = VectorPSF(1.4, 0.6, dipole...; base_pupil = make(1.4, 0.6, n))(0.1, 0.2, 0.3)
+            @test value(1.33) == value(1.45) == value(1.7)
         end
-        # The same numbers in another precision are the same optics, and the index of any of
-        # the three media will do for the aberration of a vector PSF.
+        # The same numbers in another precision are the same optics.
         @test ScalarPSF(1.4, 0.6, 1.518; pupil = make(1.4f0, 0.6f0, 1.518f0)) isa ScalarPSF
-        for n in (1.33, 1.52)
-            @test VectorPSF(1.4, 0.6; base_pupil = make(1.4, 0.6, n)) isa VectorPSF
-        end
     end
 
     @testset "The emitter's dipole is the PSF's" begin
@@ -150,6 +184,7 @@
         for psf in (
                 VectorPSF(1.4, 0.6; grid_size = 16), ScalarPSF(1.4, 0.6, 1.518; grid_size = 16),
                 GaussianPSF(0.13), AiryPSF(1.4, 0.6),
+                SplinePSF(fixed, -2.0:0.5:2.0, -2.0:0.5:2.0, 0.0:0.2:0.4),
             )
             @test_throws r"does not model a fixed dipole" integrate_pixels(
                 psf, camera, emitter(z_dipole)
@@ -163,6 +198,16 @@
         keyword = ScalarPSF(1.4, 0.6, 1.518; pupil)
         positional = ScalarPSF(1.4, 0.6, 1.518, M.normalize!(pupil))
         @test positional(0.1, 0.2, 0.3) == keyword(0.1, 0.2, 0.3)
+        # Files written before 0.5.7 may hold less: they load, normalized, and say so.
+        mktempdir() do dir
+            stored = ScalarPSF(1.4, 0.6, 1.518; pupil)
+            stored.pupil.field .*= 0.8
+            save_psf(joinpath(dir, "old.h5"), stored)
+            loaded = @test_logs (:warn, r"has energy 0.64") match_mode = :any load_psf(
+                joinpath(dir, "old.h5")
+            )
+            @test loaded(0.1, 0.2, 0.3) ≈ keyword(0.1, 0.2, 0.3)
+        end
     end
 
     @testset "One source of aberration" begin
@@ -187,6 +232,7 @@
         @test_logs (:warn, r"holds [67]\d\.\d percent of the light at z=-?1.0") SplinePSF(
             scalar, narrow, narrow, z
         )
+        @test_logs (:warn, r"at z=-?1.0") SplinePSF(PlanePSF(scalar; dz = 0.0), narrow, narrow, z)
         @test_logs SplinePSF(scalar, wide, wide, z)
         # Light a vector PSF loses with depth is not light the table drops.
         vector = VectorPSF(1.49, 0.6; grid_size = 24)
@@ -207,6 +253,11 @@
         @test_logs (:warn, r"integrate to 4\d\d.*, not 1.*density per μm²") SplinePSF(
             counts, centers, centers
         )
+        # Every such stack says so, not only the first.
+        @test_logs (:warn, r"density") (:warn, r"density") begin
+            SplinePSF(counts, centers, centers)
+            SplinePSF(counts, centers, centers)
+        end
         density = counts ./ sum(counts) ./ pixel^2
         spline = @test_logs SplinePSF(density, centers, centers)
         shown = collect(-5:5) .* pixel

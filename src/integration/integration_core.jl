@@ -112,20 +112,31 @@ end
 
 # Lateral length that sets how fast an intensity can vary, in microns: λ/NA for a pupil
 # model, whose intensity holds no spatial frequency above 2NA/λ. A spline table does not
-# know its optics; eight steps is λ/NA for a table sampled finely enough to interpolate.
+# know its optics, and its step says nothing about them, so it gets λ/NA at high NA.
 _lateral_scale(::AbstractPSF) = Inf
 _lateral_scale(psf::Union{AiryPSF,ScalarPSF,VectorPSF}) = psf.λ / psf.nₐ
-_lateral_scale(psf::SplinePSF) = 8 * min(Float64(step(psf.x_range)), Float64(step(psf.y_range)))
+_lateral_scale(::SplinePSF) = 0.35
 
 # Points per axis that integrate a PSF over a pixel to about 0.1 percent of the brightest
 # pixel. The error of the rule depends only on the pixel width in units of λ/NA.
-function _default_sampling(psf::AbstractPSF, pixel_edges_x, pixel_edges_y)
-    width = max(_widest_pixel(pixel_edges_x), _widest_pixel(pixel_edges_y))
+function _points_needed(psf::AbstractPSF, width)
     needed = 1.4 + 4 * width / _lateral_scale(psf)
-    most = length(_GAUSS_LEGENDRE)
+    return isfinite(needed) ? max(ceil(needed - 1e-6), 3.0) : 3.0
+end
+function _points_per_axis(::Nothing, psf::AbstractPSF, width)
+    needed, most = _points_needed(psf, width), length(_GAUSS_LEGENDRE)
     needed > most && @warn "Pixels $width μm wide are too coarse for $most points per axis " *
         "to integrate this PSF; use smaller pixels and sum them" maxlog = 1
-    return isfinite(needed) ? clamp(ceil(Int, needed - 1e-6), 3, most) : 3
+    return Int(min(needed, most))
+end
+# With half the points it needs a rule is off by several percent, in the total light too. One
+# point is left alone: it asks for the pixel center, as a stack of pixel values needs.
+function _points_per_axis(sampling::Integer, psf::AbstractPSF, width)
+    needed = _points_needed(psf, width)
+    1 < sampling <= needed / 2 && @warn "sampling=$sampling is too few points for pixels " *
+        "$(round(width; sigdigits=3)) μm wide with this PSF: pixel values are off by several " *
+        "percent or more, and so is the light in the image. Omit sampling to choose enough" maxlog = 1
+    return sampling
 end
 _widest_pixel(edges) = maximum(
     i -> Float64(_primal(_float_coordinate(edges[i + 1]) - _float_coordinate(edges[i]))),
@@ -357,8 +368,8 @@ function _integrate_pixels_generic!(
         eval_func,
         emitter.x,
         emitter.y;
-        sampling=isnothing(sampling) ?
-            _default_sampling(psf, pixel_edges_x, pixel_edges_y) : sampling,
+        sampling=_points_per_axis(sampling, psf,
+            max(_widest_pixel(pixel_edges_x), _widest_pixel(pixel_edges_y))),
         threaded=threaded
     )
 end

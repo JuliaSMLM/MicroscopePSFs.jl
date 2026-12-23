@@ -50,6 +50,7 @@ dipole_fields(p::PlanePSF, x::Real, y::Real, z::Real) =
 _lateral_scale(p::PlanePSF) = _lateral_scale(p.psf)
 _lowest_depth(p::PlanePSF) = _lowest_depth(p.psf) - p.dz
 _psf_dipole(p::PlanePSF) = _psf_dipole(p.psf)
+_plane_light(p::PlanePSF, z) = _plane_light(p.psf, z + p.dz)
 
 _n_components(::AbstractPSF) = 0
 _n_components(::ScalarPSF) = 1

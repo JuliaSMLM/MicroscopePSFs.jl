@@ -50,6 +50,16 @@ function _load_psf_impl(file::_H5Parent, ::Type{ScalarPSF})
     
     # Create pupil function from field data
     pupil = PupilFunction(nₐ, λ, n, field)
+
+    # Versions before 0.5.7 normalized over the square grid and evaluated inside the circular
+    # aperture, so a pupil filled to the corners was stored with less than unit energy.
+    energy = _pupil_energy(pupil)
+    if !isapprox(energy, 1; atol=0.01)
+        @warn "The stored pupil has energy $(round(energy; sigdigits=4)), so images from it held " *
+            "that many times the photons; it is normalized to 1 now. If it was made for " *
+            "another NA, wavelength or index, build the PSF again"
+        normalize!(pupil)
+    end
     
     # Create and return the ScalarPSF
     return ScalarPSF(nₐ, λ, n, pupil, zernike_coeffs)

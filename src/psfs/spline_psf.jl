@@ -74,7 +74,7 @@ function _warn_stack_scale(stack, x_range, y_range)
     light = sum(stack) * _step_area(x_range, y_range) / size(stack, 3)
     0.25 <= light <= 4 || @warn "The planes of this stack integrate to $(round(light; sigdigits=3)), " *
         "not 1, and images scale with it. Samples are density per μm²: divide each plane by " *
-        "its sum and by the area of one sample" maxlog = 1
+        "its sum and by the area of one sample"
     return nothing
 end
 
@@ -293,7 +293,7 @@ end
 """
     SplinePSF(psf::AbstractPSF; 
               lateral_range::Float64=2.0,
-              axial_range::Float64=1.0,
+              axial_range::Union{Nothing,Float64}=nothing,
               lateral_step::Float64=0.05,
               axial_step::Float64=0.1,
               order::Integer=3)
@@ -303,8 +303,10 @@ Create a SplinePSF with automatically calculated sampling ranges.
 # Arguments
 - `psf`: Source PSF to sample
 - `lateral_range`: Half-width of lateral (xy) sampling range in microns
-- `axial_range`: Half-width of axial (z) sampling range in microns. For a `VectorPSF` whose
-  NA exceeds `n_medium` the range starts at the coverslip, z = 0
+- `axial_range`: Half-width of axial (z) sampling range in microns (default: 1.0). A `VectorPSF`
+  whose NA exceeds `n_medium` has no image below the coverslip: by default its table runs from
+  z = 0 to 1, and an `axial_range` given here is refused. Give a z range from 0 up instead,
+  `SplinePSF(psf, x_range, y_range, z_range)`
 - `lateral_step`: Step size in microns for lateral (xy) sampling (default: 0.05µm = 50nm)
 - `axial_step`: Step size in microns for axial (z) sampling (default: 0.1µm = 100nm)
 - `order`: Interpolation order (default: 3 for cubic)
@@ -321,7 +323,7 @@ spline_psf = SplinePSF(scalar_psf)  # Uses default ranges and step sizes
 """
 function SplinePSF(psf::AbstractPSF; 
                   lateral_range::Float64=2.0,
-                  axial_range::Float64=1.0,
+                  axial_range::Union{Nothing,Float64}=nothing,
                   lateral_step::Float64=0.05,
                   axial_step::Float64=0.1,
                   order::Integer=3)
@@ -331,14 +333,22 @@ function SplinePSF(psf::AbstractPSF;
     # Use the dimension capability instead of probing evaluation exceptions.
     # Create either a 2D or 3D SplinePSF based on the input PSF
     if supports_3d(psf)
-        lowest = _lowest_depth(psf)
-        lowest < axial_range || throw(ArgumentError(
-            "axial_range=$axial_range μm ends below $lowest μm, the lowest depth of this PSF"))
-        z_range = range(max(-axial_range, Float64(lowest)), axial_range, step=axial_step)
+        z_range = _axial_samples(axial_range, axial_step, Float64(_lowest_depth(psf)))
         return SplinePSF(psf, x_range, y_range, z_range; order=order)
     else
         return SplinePSF(psf, x_range, y_range; order=order)
     end
+end
+
+# A range the caller asks for is sampled whole or refused: a table cut at the coverslip would
+# be zero below it, and emitters there would come out dark.
+_axial_samples(::Nothing, step, lowest) = range(max(-1.0, lowest), max(1.0, lowest + 1); step)
+function _axial_samples(half, step, lowest)
+    -half >= lowest - 1e-6 || throw(ArgumentError(
+        "axial_range=$half asks for z from $(-half) to $half μm, and this PSF has no image " *
+        "below $lowest μm, the coverslip of a VectorPSF whose NA exceeds n_medium. Keep the " *
+        "emitters above it and give the range: SplinePSF(psf, x_range, y_range, $lowest:$step:$half)"))
+    return range(-half, half; step)
 end
 
 # --- Define evaluation for 3D PSF ---

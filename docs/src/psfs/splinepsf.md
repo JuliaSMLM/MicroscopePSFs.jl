@@ -58,7 +58,7 @@ SplinePSF(psf_image::AbstractArray{<:Real,2},
 ```julia
 SplinePSF(psf::AbstractPSF; 
           lateral_range::Float64=2.0,
-          axial_range::Float64=1.0,
+          axial_range::Union{Nothing,Float64}=nothing,
           lateral_step::Float64=0.05,
           axial_step::Float64=0.1,
           order::Integer=3)
@@ -70,8 +70,9 @@ SplinePSF(psf::AbstractPSF;
 - `x_range`, `y_range`, `z_range`: Coordinate ranges for the grid points
 - `order`: Interpolation order (default: 3 for cubic B-splines)
 - `lateral_range`: Half-width of lateral (xy) sampling range in microns
-- `axial_range`: Half-width of axial (z) sampling range in microns. For a `VectorPSF` whose NA
-  exceeds `n_medium` the range starts at the coverslip, z = 0
+- `axial_range`: Half-width of axial (z) sampling range in microns (default: 1.0). A `VectorPSF`
+  whose NA exceeds `n_medium` has no image below the coverslip: its default table runs from z = 0
+  to 1 μm, and an `axial_range` is refused. Give a z range that starts at 0 instead
 - `lateral_step`: Step size in microns for lateral sampling
 - `axial_step`: Step size in microns for axial sampling
 

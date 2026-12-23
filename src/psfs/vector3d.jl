@@ -29,8 +29,8 @@ for the measurement points and fixed-dipole results.
 - `dipole`: Dipole orientation vector
 
 # Keyword Arguments
-- `base_pupil`: Optional base aberration pupil function, made for the same NA and wavelength
-  and one of the three refractive indices
+- `base_pupil`: Optional base aberration pupil function, made for the same NA and wavelength;
+  its refractive index is not used
 - `base_zernike`: Optional Zernike coefficients for base aberration; not together with
   `base_pupil`
 - `n_medium`: Sample medium refractive index (default: 1.33)
@@ -57,7 +57,7 @@ function VectorPSF(nₐ::Real, λ::Real, dipole::DipoleVector;
     grid_size::Integer=128)
 
     _require_fixed_dipole(dipole)
-    _check_base_aberration(nₐ, λ, (n_medium, n_coverslip, n_immersion), base_pupil, base_zernike)
+    _check_base_aberration(nₐ, λ, base_pupil, base_zernike)
     T = float(promote_type(typeof(nₐ), typeof(λ), typeof(n_medium),
         typeof(n_coverslip), typeof(n_immersion), typeof(z_stage),
         typeof(dipole.px),
@@ -138,8 +138,8 @@ for the measurement points and fixed-dipole results.
 - `λ`: Wavelength in microns
 
 # Keyword Arguments
-- `base_pupil`: Optional base aberration pupil function, made for the same NA and wavelength
-  and one of the three refractive indices
+- `base_pupil`: Optional base aberration pupil function, made for the same NA and wavelength;
+  its refractive index is not used
 - `base_zernike`: Optional Zernike coefficients for base aberration; not together with
   `base_pupil`
 - `n_medium`: Sample medium refractive index (default: 1.33)
@@ -169,7 +169,7 @@ function VectorPSF(nₐ::Real, λ::Real;
     z_stage::Real=zero(float(nₐ)),
     grid_size::Integer=128)
 
-    _check_base_aberration(nₐ, λ, (n_medium, n_coverslip, n_immersion), base_pupil, base_zernike)
+    _check_base_aberration(nₐ, λ, base_pupil, base_zernike)
     T = float(promote_type(typeof(nₐ), typeof(λ), typeof(n_medium),
         typeof(n_coverslip), typeof(n_immersion), typeof(z_stage),
         isnothing(base_pupil) ? typeof(nₐ) : real(eltype(base_pupil.field)),
@@ -231,16 +231,15 @@ function VectorPSF(nₐ::Real, λ::Real;
     )
 end
 
-# The aberration comes from one source, and a pupil belongs to the optics it was made for.
-# Its index may be that of any of the three media: only its field is used here.
-function _check_base_aberration(nₐ, λ, indices, base_pupil, base_zernike)
+# The aberration comes from one source, and a pupil belongs to the NA and wavelength it was
+# made for. Its index is not used: the three media come from the PSF.
+function _check_base_aberration(nₐ, λ, base_pupil, base_zernike)
     isnothing(base_pupil) && return nothing
     isnothing(base_zernike) || throw(ArgumentError(
         "base_pupil and base_zernike both give the aberration; supply one of them"))
-    _same_optics(base_pupil.nₐ, nₐ) && _same_optics(base_pupil.λ, λ) &&
-        any(n -> _same_optics(base_pupil.n, n), indices) || throw(ArgumentError(
-        "base_pupil was made for NA=$(base_pupil.nₐ), λ=$(base_pupil.λ), n=$(base_pupil.n), " *
-        "not for the NA=$nₐ, λ=$λ and indices $indices given; build it for these optics"))
+    _same_optics(base_pupil.nₐ, nₐ) && _same_optics(base_pupil.λ, λ) || throw(ArgumentError(
+        "base_pupil was made for NA=$(base_pupil.nₐ), λ=$(base_pupil.λ), not for the " *
+        "NA=$nₐ, λ=$λ given; build it for these optics"))
     return nothing
 end
 
