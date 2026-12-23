@@ -343,7 +343,7 @@
 
     @testset "Doc audit: OSA conversion example result" begin
         text = read(joinpath(root, "src/zernike/indexing.jl"), String)
-        example = match(r"julia> (nl2osa\(4, 2\))\n(\d+)", text)
+        example = match(r"julia> (nl2osa\(4, 2\))\r?\n(\d+)", text)
         sandbox = Module(gensym(:OSAExample))
         Core.eval(sandbox, :(using MicroscopePSFs.Zernike))
         result = Core.eval(sandbox, Meta.parse(example[1]))
