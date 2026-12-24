@@ -351,13 +351,15 @@ function _axial_samples(half, step, lowest)
     return range(-half, half; step)
 end
 
-# A coordinate on an end of the table, moved inside by a few units of rounding, derivatives and
-# all. On the end itself Interpolations clamps it, by the sign of its derivative for a number of
-# ForwardDiff, and for any number whose lookup rounds past the last sample: a clamped coordinate
-# has no derivative.
-@inline function _off_the_end(u, lo, hi, δ=_end_margin(lo, hi))
-    p = _primal(u)
-    return u + ifelse(p < lo + δ, δ, ifelse(p > hi - δ, -δ, zero(δ)))
+# Interpolations clamps a coordinate on an end of the table, by the sign of its derivative for a
+# number of ForwardDiff, and any coordinate whose lookup rounds past the last sample. A clamped
+# coordinate has no derivative, so these two move inside by a few units of rounding, derivatives
+# and all. Any other number stays, and an end sample is met exactly.
+@inline function _off_the_end(u, range, lo, hi)
+    p, δ = _primal(u), _end_margin(lo, hi)
+    lo + δ <= p <= hi - δ && return u + zero(δ)
+    p === u && Interpolations.coordlookup(range, p) <= length(range) && return u + zero(δ)
+    return p < lo + δ ? u + δ : u - δ
 end
 _end_margin(lo, hi) = 4e-15 * max(abs(lo), abs(hi))
 
@@ -402,8 +404,10 @@ function (psf::SplinePSF)(x::Real, y::Real, z::Real)
 
     # Evaluate using the scaled interpolant.
     # Note the order: since our data is (y, x, z), we call it as (y, x, z).
-    return _nonnegative(psf.spline(_off_the_end(y, psf.y_min, psf.y_max),
-        _off_the_end(x, psf.x_min, psf.x_max), _off_the_end(z, psf.z_min, psf.z_max)))
+    y_range, x_range, z_range = psf.spline.ranges
+    return _nonnegative(psf.spline(_off_the_end(y, y_range, psf.y_min, psf.y_max),
+        _off_the_end(x, x_range, psf.x_min, psf.x_max),
+        _off_the_end(z, z_range, psf.z_min, psf.z_max)))
 end
 
 # Cubic interpolation can dip below zero between samples; an intensity cannot. NaN stays NaN.
@@ -441,7 +445,8 @@ function (psf::SplinePSF)(x::Real, y::Real)
     if _outside(x, psf.x_min, psf.x_max) || _outside(y, psf.y_min, psf.y_max)
         return zero(Float64)
     end
-    x, y = _off_the_end(x, psf.x_min, psf.x_max), _off_the_end(y, psf.y_min, psf.y_max)
+    y = _off_the_end(y, psf.spline.ranges[1], psf.y_min, psf.y_max)
+    x = _off_the_end(x, psf.spline.ranges[2], psf.x_min, psf.x_max)
 
     # For 2D PSFs
     if psf.z_range === nothing
@@ -490,10 +495,13 @@ Base.eltype(::_SplineGrid{T}) where {T} = T
 # them when it evaluates one point.
 function _axis_weights(spline, d, coordinates, lo, hi)
     nodes, flag, range = axes(spline, d), Interpolations.itpflag(spline), spline.ranges[d]
+    # Asked once for all of them, which keeps the loop below fast: few images reach an end.
     δ = _end_margin(lo, hi)
+    if !all(u -> lo + δ <= _primal(u) <= hi - δ, coordinates)
+        coordinates = map(u -> _off_the_end(u, range, lo, hi), coordinates)
+    end
     return map(coordinates) do u
-        t = Interpolations.coordlookup(range, _off_the_end(u, lo, hi, δ))
-        t = clamp(t, first(nodes), last(nodes))    # for the dark points outside
+        t = clamp(Interpolations.coordlookup(range, u), first(nodes), last(nodes))
         only(Interpolations.weightedindexes(
             (Interpolations.value_weights,), (flag,), (nodes,), (t,)))
     end

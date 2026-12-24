@@ -65,7 +65,7 @@ using ForwardDiff
         along = -0.5:0.05:0.5
         psf = SplinePSF([4 * (0.5 - abs(x)) for y in ys, x in along], along, ys; order = 1)
         for (u, expected) in ((-0.5, 4), (0.5, -4)), seed in (1.0, -1.0)
-            @test psf(u, 0.0) ≈ 0 atol = 1.0e-13
+            @test iszero(psf(u, 0.0))
             @test seed * slope(psf(dual(u, seed), 0.0)) ≈ expected
         end
     end
