@@ -50,6 +50,10 @@ using HDF5
         include("integration_sampling_tests.jl")
     end
 
+    @testset "Image formation" begin
+        include("image_formation_tests.jl")
+    end
+
     @testset "Multi-channel PSFs" begin
         include("multichannel_tests.jl")
     end

@@ -5,6 +5,32 @@ Changes a caller has to act on. Full notes for every version are on the
 
 ## [Unreleased]
 
+- Pixel values are the PSF integrated over the pixel. `sampling` counts Gauss-Legendre points per axis,
+  where it counted equally spaced ones, and its default follows from the pixel size and λ/NA (at
+  least 3; it was 2). Every image but a Gaussian one changes: at NA 1.4 and wavelength 0.6 μm the
+  brightest pixels of an Airy image drop by up to 2 percent of the peak for 0.1 μm pixels and 5
+  percent for 0.16 μm. The default takes about twice the time. `sampling=1` is still the pixel center.
+- An explicit `sampling=2` is better than before for small pixels (0.1 and 0.9 percent at 0.10 and 0.16 μm)
+  and worse for coarse ones: from about 0.27 μm for an Airy PSF and 0.22 μm for a z dipole, where the
+  total light goes wrong too. `integrate_pixels` warns; leave `sampling` out.
+- `VectorPSF` with NA above `n_medium` refuses depths below the coverslip (z < 0), where it returned
+  images with more light than was emitted: move the focal plane with `z_stage`. The default table of its
+  `SplinePSF` runs from z = 0 to 1 μm, and an explicit `axial_range`, which reaches as far below the
+  coverslip as above it, is refused: give a z range that starts at 0.
+- `ScalarPSF` and `VectorPSF` warn once beyond the defocus their pupil grid resolves.
+- `ScalarPSF` refuses a pupil made for another NA, wavelength or index, and `VectorPSF` a base pupil made for
+  another NA or wavelength.
+- `ScalarPSF` and `VectorPSF` refuse a pupil together with Zernike coefficients, which were ignored, also when
+  the pupil was made from them. The positional `ScalarPSF` still stores both.
+- Positional `ScalarPSF(nₐ, λ, n, pupil)` refuses a pupil whose energy is not 1. Use the `pupil`
+  keyword, or `MicroscopePSFs.normalize!`. A file that holds such a PSF loads normalized, with a warning.
+- `integrate_pixels` refuses a `DipoleEmitter3D` whose dipole is not the PSF's, or for a PSF that does not
+  know its dipole, a `SplinePSF` made from a fixed one included; the orientation was ignored. Use an
+  `Emitter3D` there.
+- `SplinePSF` warns when a table holds less than 90 percent of a plane's light, or when a stack does not
+  integrate to about 1.
+- Wavelengths outside 0.1 to 10 μm and Gaussian widths outside 0.01 to 10 μm are refused.
+- An all-`Float32` rotating `VectorPSF` returns `Float32`, as a fixed one does.
 - Vector pupils refuse numerical aperture above the immersion refractive index.
 - Positional `ScalarPSF` refuses zero-energy pupils and NA above the medium index.
 - Pupil PSFs are zero at and beyond L/2 from the emitter in either lateral coordinate,

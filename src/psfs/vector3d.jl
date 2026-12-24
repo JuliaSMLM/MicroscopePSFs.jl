@@ -29,12 +29,15 @@ for the measurement points and fixed-dipole results.
 - `dipole`: Dipole orientation vector
 
 # Keyword Arguments
-- `base_pupil`: Optional base aberration pupil function
-- `base_zernike`: Optional Zernike coefficients for base aberration
+- `base_pupil`: Optional base aberration pupil function, made for the same NA and wavelength;
+  its refractive index is not used
+- `base_zernike`: Optional Zernike coefficients for base aberration; not together with
+  `base_pupil`
 - `n_medium`: Sample medium refractive index (default: 1.33)
 - `n_coverslip`: Cover slip refractive index (default: 1.52)
 - `n_immersion`: Immersion medium refractive index (default: 1.52)
-- `z_stage`: Distance the sample stage was moved away from the nominal focal plane at the coverslip (μm) (default: 0.0)
+- `z_stage`: Distance the sample stage was moved toward the objective, which moves the focal
+  plane into the sample (μm) (default: 0.0, focus at the coverslip)
 - `grid_size`: Generated pupil grid size (default: 128); a supplied `base_pupil`
   retains its own grid. The field is zero at and beyond `L/2` in either lateral
   coordinate relative to the emitter, where `L = (grid_size - 1) * λ / (2nₐ)`
@@ -54,6 +57,7 @@ function VectorPSF(nₐ::Real, λ::Real, dipole::DipoleVector;
     grid_size::Integer=128)
 
     _require_fixed_dipole(dipole)
+    _check_base_aberration(nₐ, λ, base_pupil, base_zernike)
     T = float(promote_type(typeof(nₐ), typeof(λ), typeof(n_medium),
         typeof(n_coverslip), typeof(n_immersion), typeof(z_stage),
         typeof(dipole.px),
@@ -134,12 +138,15 @@ for the measurement points and fixed-dipole results.
 - `λ`: Wavelength in microns
 
 # Keyword Arguments
-- `base_pupil`: Optional base aberration pupil function
-- `base_zernike`: Optional Zernike coefficients for base aberration
+- `base_pupil`: Optional base aberration pupil function, made for the same NA and wavelength;
+  its refractive index is not used
+- `base_zernike`: Optional Zernike coefficients for base aberration; not together with
+  `base_pupil`
 - `n_medium`: Sample medium refractive index (default: 1.33)
 - `n_coverslip`: Cover slip refractive index (default: 1.52)
 - `n_immersion`: Immersion medium refractive index (default: 1.52)
-- `z_stage`: Distance the sample stage was moved away from the nominal focal plane at the coverslip (μm) (default: 0.0)
+- `z_stage`: Distance the sample stage was moved toward the objective, which moves the focal
+  plane into the sample (μm) (default: 0.0, focus at the coverslip)
 - `grid_size`: Generated pupil grid size (default: 128); a supplied `base_pupil`
   retains its own grid. The field is zero at and beyond `L/2` in either lateral
   coordinate relative to the emitter, where `L = (grid_size - 1) * λ / (2nₐ)`
@@ -162,6 +169,7 @@ function VectorPSF(nₐ::Real, λ::Real;
     z_stage::Real=zero(float(nₐ)),
     grid_size::Integer=128)
 
+    _check_base_aberration(nₐ, λ, base_pupil, base_zernike)
     T = float(promote_type(typeof(nₐ), typeof(λ), typeof(n_medium),
         typeof(n_coverslip), typeof(n_immersion), typeof(z_stage),
         isnothing(base_pupil) ? typeof(nₐ) : real(eltype(base_pupil.field)),
@@ -223,6 +231,20 @@ function VectorPSF(nₐ::Real, λ::Real;
     )
 end
 
+# The aberration comes from one source, and a pupil belongs to the NA and wavelength it was
+# made for. Its index is not used: the three media come from the PSF.
+function _check_base_aberration(nₐ, λ, base_pupil, base_zernike)
+    isnothing(base_pupil) && return nothing
+    isnothing(base_zernike) || throw(ArgumentError(
+        "base_pupil and base_zernike both give the aberration; supply one of them"))
+    _same_optics(base_pupil.nₐ, nₐ) && _same_optics(base_pupil.λ, λ) || throw(ArgumentError(
+        "base_pupil was made for NA=$(base_pupil.nₐ), λ=$(base_pupil.λ), not for the " *
+        "NA=$nₐ, λ=$λ given; build it for these optics"))
+    return nothing
+end
+
+_psf_dipole(psf::VectorPSF) = length(psf.vector_pupils) == 1 ? psf.dipole : nothing
+
 """
     _calculate_field_amplitude(
         pupil::VectorPupilFunction,
@@ -234,7 +256,7 @@ Internal helper function to compute complex vector amplitude at given position.
 # Arguments
 - `pupil`: Vector pupil function containing Ex and Ey fields
 - `nₐ`, `λ`, `n_medium`, `n_coverslip`, `n_immersion`: Optical parameters 
-- `z_stage`: Distance the sample stage was moved away from the nominal focal plane
+- `z_stage`: Distance the sample stage was moved toward the objective
 - `x, y, z`: Position in microns
 
 # Returns
@@ -255,6 +277,9 @@ function _calculate_field_amplitude(
     if isnan(x) || isnan(y) || isnan(z)
         return fill!(result, Complex{T}(NaN, NaN))
     end
+    _check_depth(z, _lowest_depth(nₐ, n_medium))
+    _check_defocus_sampling(kpixelsize(pupil), size(pupil.Ex.field, 1),
+        0.95 * min(nₐ, n_medium) / λ, (z, n_medium / λ), (-z_stage, n_immersion / λ))
     halfwidth = _alias_free_halfwidth(pupil)
     if _outside_field_window(x, halfwidth) || _outside_field_window(y, halfwidth)
         return result
@@ -307,7 +332,7 @@ Compute complex vector amplitude at given position.
 
 # Notes
 - z coordinate represents the depth above the coverslip
-- z_stage in the PSF indicates the distance the stage was moved away from the nominal focal plane
+- z_stage in the PSF is the distance the stage was moved toward the objective
 - Includes both UAF and SAF contributions automatically
 - Not meaningful for rotating dipoles (throws an error if PSF has multiple pupils)
 """
@@ -341,29 +366,13 @@ Compute PSF intensity at given position by summing squared field amplitudes.
 - For rotating dipole: calculates incoherent sum over three orthogonal dipole orientations
 """
 function (psf::VectorPSF)(x::Real, y::Real, z::Real)
-    if length(psf.vector_pupils) == 1
-        # Single dipole case
+    return sum(psf.vector_pupils) do pupil
         E = _calculate_field_amplitude(
-            psf.vector_pupils[1],
+            pupil,
             psf.nₐ, psf.λ, psf.n_medium, psf.n_coverslip, psf.n_immersion, psf.z_stage,
             x, y, z
         )
-        return abs2(E[1]) + abs2(E[2])
-    else
-        # Multiple dipoles case - incoherent sum
-        intensity = 0.0
-        
-        for pupil in psf.vector_pupils
-            E = _calculate_field_amplitude(
-                pupil,
-                psf.nₐ, psf.λ, psf.n_medium, psf.n_coverslip, psf.n_immersion, psf.z_stage,
-                x, y, z
-            )
-            intensity += abs2(E[1]) + abs2(E[2])
-        end
-        
-        # Return average intensity
-        return intensity 
+        abs2(E[1]) + abs2(E[2])
     end
 end
 
@@ -486,7 +495,7 @@ end
         psf::VectorPSF,
         camera::AbstractCamera,
         emitter::AbstractEmitter;
-        sampling::Integer=2,
+        sampling::Union{Nothing,Integer}=nothing,
         threaded::Bool=true
     ) where T <: Real
 
@@ -498,7 +507,7 @@ Uses the flexible core integration function that handles vector returns.
 - `psf`: VectorPSF instance
 - `camera`: Camera geometry defining pixel edges
 - `emitter`: Emitter with position information
-- `sampling`: Subpixel sampling density (default: 2)
+- `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
 - `threaded`: Whether to use multi-threading for integration (default: true)
 
 # Returns
@@ -513,7 +522,7 @@ function integrate_pixels_amplitude!(
     psf::VectorPSF,
     camera::AbstractCamera,
     emitter::AbstractEmitter;
-    sampling::Integer=2,
+    sampling::Union{Nothing,Integer}=nothing,
     threaded::Bool=true
 ) where T <: Real
     return integrate_pixels_amplitude!(result, psf,
@@ -526,7 +535,7 @@ end
         psf::VectorPSF,
         camera::AbstractCamera,
         emitter::AbstractEmitter;
-        sampling::Integer=2,
+        sampling::Union{Nothing,Integer}=nothing,
         threaded::Bool=true
     )
 
@@ -536,7 +545,7 @@ Specialized version of amplitude integration for VectorPSF that preserves polari
 - `psf`: VectorPSF instance
 - `camera`: Camera geometry defining pixel edges
 - `emitter`: Emitter with position information
-- `sampling`: Subpixel sampling density (default: 2)
+- `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
 - `threaded`: Whether to use multi-threading for integration (default: true)
 
 # Returns
@@ -551,7 +560,7 @@ function integrate_pixels_amplitude(
     psf::VectorPSF,
     camera::AbstractCamera,
     emitter::AbstractEmitter;
-    sampling::Integer=2,
+    sampling::Union{Nothing,Integer}=nothing,
     threaded::Bool=true
 )
     return integrate_pixels_amplitude(psf, camera.pixel_edges_x, camera.pixel_edges_y,
@@ -563,7 +572,7 @@ end
         psf::VectorPSF,
         camera::AbstractCamera,
         emitters::Vector{<:AbstractEmitter};
-        sampling::Integer=2,
+        sampling::Union{Nothing,Integer}=nothing,
         threaded::Bool=true
     )
 
@@ -574,7 +583,7 @@ Special version for VectorPSF that preserves polarization components.
 - `psf`: VectorPSF instance
 - `camera`: Camera geometry defining pixel edges
 - `emitters`: Vector of emitters with position information
-- `sampling`: Subpixel sampling density (default: 2)
+- `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
 - `threaded`: Whether to use multi-threading for integration (default: true)
 
 # Returns
@@ -592,7 +601,7 @@ function integrate_pixels_amplitude(
     psf::VectorPSF,
     camera::AbstractCamera,
     emitters::Vector{<:AbstractEmitter};
-    sampling::Integer=2,
+    sampling::Union{Nothing,Integer}=nothing,
     threaded::Bool=true
 )
     return integrate_pixels_amplitude(psf, camera.pixel_edges_x, camera.pixel_edges_y,

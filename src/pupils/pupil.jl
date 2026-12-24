@@ -1,5 +1,17 @@
 # src/pupil.jl
 
+# Lengths are in microns. The accepted ranges are those of the manual's Conventions page; a
+# length given in nanometers falls outside them. The limits are compared in the value's own
+# type, so 0.1f0 is inside.
+function _check_micron_length(name, value::Real, lo, hi)
+    T = typeof(float(value))
+    T(lo) <= value <= T(hi) || throw(ArgumentError(
+        "$name = $value is outside $lo to $hi μm; lengths are in microns " *
+        "(600 nm is 0.6)"))
+    return nothing
+end
+_check_wavelength(λ::Real) = _check_micron_length("Wavelength λ", λ, 0.1, 10)
+
 """
     PupilFunction{T}
 
@@ -19,7 +31,7 @@ struct PupilFunction{T<:AbstractFloat}
 
     function PupilFunction(nₐ::Real, λ::Real, n::Real, field::Array{<:Complex})
         nₐ > 0 || throw(ArgumentError("Numerical aperture must be positive"))
-        λ > 0 || throw(ArgumentError("Wavelength must be positive"))
+        _check_wavelength(λ)
         n > 0 || throw(ArgumentError("Refractive index must be positive"))
         ndims(field) == 2 && size(field, 1) == size(field, 2) &&
             size(field, 1) >= 2 || throw(ArgumentError(
@@ -48,6 +60,27 @@ k₀(p::PupilFunction) = p.n / p.λ
 
 Get pupil plane sampling in μm⁻¹"""
 kpixelsize(p::PupilFunction) = 2kmax(p) / (size(p.field, 1) - 1)
+
+# Whether two optical parameters are the same number. One of them may have passed through
+# Float32, which rounds by up to 6e-8 and leaves no trace in the type.
+_same_optics(a::Real, b::Real) = isapprox(a, b; rtol=1e-6)
+
+# The pupil sum resolves a defocus while its phase turns by less than a quarter cycle from
+# one sample to the next. The turn is the pupil step times the lateral distance a ray travels,
+# d*k/sqrt(k₀² - k²) for each medium it crosses a distance d in, taken here at k, 95 percent of
+# the aperture (90 percent of its area).
+function _check_defocus_sampling(kpixel, grid_size, k, paths::Vararg{Tuple{Real,Real}})
+    shift = abs(sum(((d, k₀),) -> _primal(d) * k / sqrt(k₀^2 - k^2), paths))
+    kpixel * shift > 0.25 && _warn_defocus_sampling(shift, grid_size, kpixel)
+    return nothing
+end
+@noinline function _warn_defocus_sampling(shift, grid_size, kpixel)
+    isfinite(shift) || return nothing
+    needed = ceil(Int, 4 * kpixel * (grid_size - 1) * shift) + 1
+    @warn "Defocus too large for a pupil grid of $grid_size: errors exceed about 5 percent of " *
+        "the brightest value in this plane. Use grid_size ≥ $needed" maxlog = 1
+    return nothing
+end
 
 # Half width of the sampled pupil's alias-free image field, in emitter coordinates.
 _alias_free_halfwidth(p) = inv(2kpixelsize(p))
@@ -131,27 +164,15 @@ end
 function _pupil_energy(p::PupilFunction{T}) where {T}
     sz = size(p.field, 1)
     kpix = kpixelsize(p)
-    energy = zero(T)
+    W = promote_type(T, Float32)    # a Float16 sum stops growing at a few thousand samples
+    energy = zero(W)
     for i in 1:sz, j in 1:sz
         _, _, _, inside = _pupil_sample(p, i, j)
         if inside
-            energy += abs2(p.field[j, i])
+            energy += abs2(Complex{W}(p.field[j, i]))
         end
     end
     return energy * kpix^2
-end
-
-# Check finite, nonzero samples without squaring values that can underflow or overflow.
-function _pupil_field_scale(p::PupilFunction{T}) where {T}
-    scale = zero(T)
-    for i in axes(p.field, 2), j in axes(p.field, 1)
-        _, _, _, inside = _pupil_sample(p, i, j)
-        if inside
-            value = p.field[j, i]
-            scale = max(scale, abs(real(value)), abs(imag(value)))
-        end
-    end
-    return scale
 end
 
 # Normalization
@@ -232,6 +253,7 @@ function amplitude(p::PupilFunction{T}, x::Real, y::Real, z::Real) where {T}
     if isnan(x) || isnan(y) || isnan(z)
         return Complex{R}(NaN, NaN)
     end
+    _check_defocus_sampling(kpixelsize(p), size(p.field, 1), 0.95 * min(kmax(p), k₀(p)), (z, k₀(p)))
     halfwidth = _alias_free_halfwidth(p)
     if _outside_field_window(x, halfwidth) || _outside_field_window(y, halfwidth)
         return zero(Complex{R})

@@ -94,6 +94,100 @@ function get_pixel_indices(
     return i_min:i_max, j_min:j_max
 end
 
+# Gauss-Legendre points and weights on [-1, 1], from the eigenvectors of the symmetric
+# tridiagonal matrix of the Legendre recurrence (Golub and Welsch, Math. Comp. 23, 221, 1969).
+function _gauss_legendre(n::Integer)
+    β = [k / sqrt(4k^2 - 1) for k in 1:(n - 1)]
+    points, vectors = eigen(SymTridiagonal(zeros(n), β))
+    weights = 2 .* abs2.(vectors[1, :])
+    return (points .- reverse(points)) ./ 2, (weights .+ reverse(weights)) ./ 2
+end
+
+const _GAUSS_LEGENDRE = [_gauss_legendre(n) for n in 1:32]
+
+function _gauss_rule(n::Integer)
+    n >= 1 || throw(ArgumentError("sampling=$n; use at least 1 point per pixel axis"))
+    return n <= length(_GAUSS_LEGENDRE) ? _GAUSS_LEGENDRE[n] : _gauss_legendre(n)
+end
+
+# Lateral length that sets how fast an intensity can vary, in microns: λ/NA for a pupil
+# model, whose intensity holds no spatial frequency above 2NA/λ. A spline table does not
+# know its optics, and its step says nothing about them, so it gets λ/NA at high NA.
+_lateral_scale(::AbstractPSF) = Inf
+_lateral_scale(psf::Union{AiryPSF,ScalarPSF,VectorPSF}) = psf.λ / psf.nₐ
+_lateral_scale(::SplinePSF) = 0.35
+
+# Points per axis that integrate a PSF over a pixel to about 0.1 percent of the brightest
+# pixel. The error of the rule depends only on the pixel width in units of λ/NA.
+function _points_needed(psf::AbstractPSF, width)
+    needed = 1.4 + 4 * width / _lateral_scale(psf)
+    return isfinite(needed) ? max(ceil(needed - 1e-6), 3.0) : 3.0
+end
+function _points_per_axis(::Nothing, psf::AbstractPSF, width)
+    needed, most = _points_needed(psf, width), length(_GAUSS_LEGENDRE)
+    needed > most && @warn "Pixels $width μm wide are too coarse for $most points per axis " *
+        "to integrate this PSF; use smaller pixels and sum them" maxlog = 1
+    return Int(min(needed, most))
+end
+# With half the points it needs a rule is off by several percent, in the total light too. One
+# point is left alone: it asks for the pixel center, as a stack of pixel values needs.
+function _points_per_axis(sampling::Integer, psf::AbstractPSF, width)
+    needed = _points_needed(psf, width)
+    1 < sampling <= needed / 2 && @warn "sampling=$sampling is too few points for pixels " *
+        "$(round(width; sigdigits=3)) μm wide with this PSF: pixel values are off by several " *
+        "percent or more, and so is the light in the image. Omit sampling to choose enough" maxlog = 1
+    return sampling
+end
+_widest_pixel(edges) = maximum(
+    i -> Float64(_primal(_float_coordinate(edges[i + 1]) - _float_coordinate(edges[i]))),
+    1:(length(edges) - 1); init = 0.0)
+
+"""
+    _check_emitter(psf::AbstractPSF, emitter::AbstractEmitter)
+
+Refuse an emitter that `psf` cannot image, before any pixel is computed: one below the
+depths of the PSF, or a dipole that is not the PSF's.
+"""
+function _check_emitter(psf::AbstractPSF, emitter::AbstractEmitter)
+    supports_3d(psf) && has_z_coordinate(emitter) &&
+        _check_depth(emitter.z, _lowest_depth(psf))
+    _check_dipole(psf, emitter)
+    return nothing
+end
+
+# Smallest emitter z a PSF can evaluate. Only a VectorPSF whose NA exceeds the sample index
+# has one, the coverslip: its waves past the critical angle decay away from the coverslip,
+# so below it they would grow and make light.
+_lowest_depth(::AbstractPSF) = -Inf
+_lowest_depth(psf::VectorPSF) = _lowest_depth(psf.nₐ, psf.n_medium)
+_lowest_depth(nₐ::Real, n_medium::Real) = nₐ > n_medium ? 0.0 : -Inf
+
+# A picometer of allowance: a depth summed to zero may round to just below it.
+function _check_depth(z, lowest)
+    z < lowest - 1e-6 && throw(ArgumentError(
+        "Emitter z=$z μm is below $lowest μm, which is the coverslip of a VectorPSF whose NA " *
+        "exceeds n_medium. Its waves past the critical angle grow without bound there, and " *
+        "the image would hold more light than was emitted. z is the depth above the " *
+        "coverslip; to move the focal plane, use z_stage"))
+    return nothing
+end
+
+# Orientation of the fixed dipole a PSF models, or nothing.
+_psf_dipole(::AbstractPSF) = nothing
+_check_dipole(::AbstractPSF, ::AbstractEmitter) = nothing
+function _check_dipole(psf::AbstractPSF, emitter::DipoleEmitter3D)
+    model, own = _psf_dipole(psf), emitter.dipole
+    isnothing(model) && throw(ArgumentError(
+        "This PSF does not model a fixed dipole, so it cannot image the orientation of a " *
+        "DipoleEmitter3D; use VectorPSF(nₐ, λ, emitter.dipole; ...), or an Emitter3D"))
+    a, b = float.([model.px, model.py, model.pz]), float.([own.px, own.py, own.pz])
+    # The two ends of a dipole are the same dipole.
+    norm(cross(a, b)) <= sqrt(max(eps(eltype(a)), eps(eltype(b)))) || throw(ArgumentError(
+        "The emitter's dipole $(Tuple(b)) is not the PSF's $(Tuple(a)), and the image is " *
+        "the PSF's; build a VectorPSF with the emitter's dipole"))
+    return nothing
+end
+
 """
     _integrate_pixels_core!(
         result::AbstractArray,
@@ -102,11 +196,11 @@ end
         func::Function,
         emitter_x::Real,
         emitter_y::Real;
-        sampling::Integer=2,
+        sampling::Integer=3,
         threaded::Bool=true
     )
 
-Internal function implementing the core pixel integration logic.
+Integrate `func` over every pixel with a Gauss-Legendre rule of `sampling` points per axis.
 Supports both scalar and vector/tensor return types from the function.
 
 # Arguments
@@ -114,7 +208,7 @@ Supports both scalar and vector/tensor return types from the function.
 - `pixel_edges_x`, `pixel_edges_y`: Arrays defining pixel edge coordinates
 - `func`: Function to evaluate at PSF coordinates - can return scalar, vector, or tensor
 - `emitter_x`, `emitter_y`: Emitter coordinates in same units as pixel edges
-- `sampling`: Subpixel sampling density (default: 2)
+- `sampling`: Gauss-Legendre points per pixel axis; 1 is the pixel center times the area
 - `threaded`: Whether to use multi-threading for integration (default: true)
   Set to false when using with automatic differentiation frameworks
 
@@ -131,7 +225,7 @@ function _integrate_pixels_core!(
     func::Function,
     emitter_x::Real,
     emitter_y::Real;
-    sampling::Integer=2,
+    sampling::Integer=3,
     threaded::Bool=true
 )
     return _integrate_float_pixels_core!(
@@ -140,9 +234,9 @@ function _integrate_pixels_core!(
         _float_coordinates(pixel_edges_y),
         func,
         _float_coordinate(emitter_x),
-        _float_coordinate(emitter_y);
-        sampling=sampling,
-        threaded=threaded
+        _float_coordinate(emitter_y),
+        _gauss_rule(sampling),
+        threaded
     )
 end
 
@@ -153,9 +247,9 @@ function _integrate_float_pixels_core!(
     pixel_edges_y::AbstractVector,
     func::Function,
     emitter_x::Real,
-    emitter_y::Real;
-    sampling::Integer=2,
-    threaded::Bool=true
+    emitter_y::Real,
+    rule,
+    threaded::Bool
 )
     nx = length(pixel_edges_x) - 1
     ny = length(pixel_edges_y) - 1
@@ -172,81 +266,12 @@ function _integrate_float_pixels_core!(
     else
         throw(ArgumentError("Unsupported result array type: $(typeof(result))"))
     end
-    
-    function integrate_subsamples(ix, iy, xs, ys, area_factor)
-        # Get first value to determine return type and initialize sum properly
-        x_psf = xs[1] - emitter_x
-        y_psf = ys[1] - emitter_y
-        first_val = func(x_psf, y_psf)
 
-        if first_val isa Number
-            # Scalar case
-            pixel_sum = zero(typeof(first_val))
-            for x in xs, y in ys
-                pixel_sum += func(x - emitter_x, y - emitter_y)
-            end
-            result[iy, ix] = pixel_sum * area_factor
-        else
-            # Vector case - initialize sum with correct dimensions
-            pixel_sum = zeros(eltype(first_val), length(first_val))
-            for x in xs, y in ys
-                pixel_sum .+= func(x - emitter_x, y - emitter_y)
-            end
-            # Store each component scaled by area
-            result[iy, ix, :] .= pixel_sum .* area_factor
-        end
-    end
-
-    # Define a nested function to process a single pixel
     function process_pixel(ix, iy)
-        x_start = pixel_edges_x[ix]
-        x_end = pixel_edges_x[ix + 1]
-        dx = x_end - x_start
-        
-        y_start = pixel_edges_y[iy]
-        y_end = pixel_edges_y[iy + 1]
-        dy = y_end - y_start
-        
-        # Special case for single sampling point
-        if sampling == 1
-            # Just use pixel centers
-            x = (x_start + x_end)/2
-            y = (y_start + y_end)/2
-            
-            # Calculate the function value once
-            func_val = func(x - emitter_x, y - emitter_y)
-            area = dx * dy
-            
-            # Handle different return types
-            if func_val isa Number
-                # Scalar case
-                result[iy, ix] = func_val * area
-            else
-                # Vector or tensor case - use broadcasting to scale all elements
-                result[iy, ix, :] .= func_val .* area
-            end
-        else
-            # Integration with subpixel sampling
-            dx_sample = dx / sampling
-            dy_sample = dy / sampling
-            area_factor = dx_sample * dy_sample
-            
-            x_first = x_start + dx_sample/2
-            x_last = x_end - dx_sample/2
-            y_first = y_start + dy_sample/2
-            y_last = y_end - dy_sample/2
-
-            if sampling == 2
-                # A two-point range is exactly its end points at none of its cost.
-                integrate_subsamples(ix, iy, (x_first, x_last), (y_first, y_last),
-                    area_factor)
-            else
-                # Interior range points differ from plain arithmetic by an ulp.
-                xs = range(x_first, x_last, length=sampling)
-                ys = range(y_first, y_last, length=sampling)
-                integrate_subsamples(ix, iy, xs, ys, area_factor)
-            end
-        end
+        value = _pixel_integral(func, pixel_edges_x[ix], pixel_edges_x[ix + 1],
+            pixel_edges_y[iy], pixel_edges_y[iy + 1], emitter_x, emitter_y, rule...)
+        _store_pixel!(result, iy, ix, value)
+        return nothing
     end
     
     # Apply with or without threading
@@ -267,6 +292,27 @@ function _integrate_float_pixels_core!(
     return result
 end
 
+# Points and weights take the type of the coordinates, so a Float32 image stays Float32.
+function _pixel_integral(func, x₁, x₂, y₁, y₂, emitter_x, emitter_y, points, weights)
+    x_mid, y_mid = (x₁ + x₂) / 2, (y₁ + y₂) / 2
+    x_half, y_half = (x₂ - x₁) / 2, (y₂ - y₁) / 2
+    function term(i, j)
+        x = x_mid + oftype(x_half, points[i]) * x_half
+        y = y_mid + oftype(y_half, points[j]) * y_half
+        area = (oftype(x_half, weights[i]) * x_half) * (oftype(y_half, weights[j]) * y_half)
+        return func(x - emitter_x, y - emitter_y) .* area
+    end
+    total = term(1, 1)
+    for i in eachindex(points), j in eachindex(points)
+        i == j == 1 && continue
+        total = total .+ term(i, j)
+    end
+    return total
+end
+
+_store_pixel!(result, iy, ix, value::Number) = (result[iy, ix] = value)
+_store_pixel!(result, iy, ix, value) = (result[iy, ix, :] .= value)
+
 """
     _integrate_pixels_generic!(
         result::AbstractArray,
@@ -275,7 +321,7 @@ end
         pixel_edges_y::AbstractVector,
         emitter::AbstractEmitter,
         f::Function;
-        sampling::Integer=2,
+        sampling::Union{Nothing,Integer}=nothing,
         threaded::Bool=true
     )
 
@@ -289,7 +335,7 @@ Supports functions that return either scalars or vectors/tensors.
 - `pixel_edges_x`, `pixel_edges_y`: Arrays defining pixel edge coordinates
 - `emitter`: Emitter with position information
 - `f`: Function to evaluate (e.g., (p,x,y) -> p(x,y) for intensity)
-- `sampling`: Subpixel sampling density (default: 2)
+- `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
 - `threaded`: Whether to use multi-threading for integration (default: true)
 
 # Returns
@@ -302,17 +348,15 @@ function _integrate_pixels_generic!(
     pixel_edges_y::AbstractVector,
     emitter::AbstractEmitter,
     f::Function;
-    sampling::Integer=2,
+    sampling::Union{Nothing,Integer}=nothing,
     threaded::Bool=true
 )
-    # Determine if we should use z-coordinate based on PSF and emitter capabilities
+    _check_emitter(psf, emitter)
     if supports_3d(psf) && has_z_coordinate(emitter)
-        # For 3D PSF and emitter with z-coordinate; an integer z becomes floating point,
-        # as the lateral coordinates do in the core.
+        # An integer z becomes floating point, as the lateral coordinates do in the core.
         z₀ = _float_coordinate(emitter.z)
         eval_func = (x, y) -> f(psf, x, y, z₀)
     else
-        # For 2D PSF or emitter without z-coordinate
         eval_func = (x, y) -> f(psf, x, y)
     end
     
@@ -324,7 +368,8 @@ function _integrate_pixels_generic!(
         eval_func,
         emitter.x,
         emitter.y;
-        sampling=sampling,
+        sampling=_points_per_axis(sampling, psf,
+            max(_widest_pixel(pixel_edges_x), _widest_pixel(pixel_edges_y))),
         threaded=threaded
     )
 end
@@ -338,7 +383,7 @@ end
         f::Function,
         ::Type{T},
         output_dims=();
-        sampling::Integer=2,
+        sampling::Union{Nothing,Integer}=nothing,
         threaded::Bool=true
     ) where T
 
@@ -362,7 +407,7 @@ function _integrate_pixels_generic(
     f::Function,
     ::Type{T},
     output_dims=();
-    sampling::Integer=2,
+    sampling::Union{Nothing,Integer}=nothing,
     threaded::Bool=true
 ) where T
     # Get pixel dimensions

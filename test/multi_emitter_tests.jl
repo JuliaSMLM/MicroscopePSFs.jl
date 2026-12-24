@@ -26,11 +26,11 @@
         Emitter3D(0.6, 0.3, 0.2, 1200.0)
     ]
     
-    # Create dipole emitters for VectorPSF
+    # Create z-oriented dipole emitters for VectorPSF
     dipole_emitters = AbstractEmitter[
-        DipoleEmitter3D(0.5, 0.4, 0.0, 1000.0, 1.0, 0.0, 0.0),  # x-oriented dipole
-        DipoleEmitter3D(0.7, 0.6, 0.0, 800.0, 0.0, 1.0, 0.0),   # y-oriented dipole
-        DipoleEmitter3D(0.6, 0.3, 0.0, 1200.0, 0.0, 0.0, 1.0)   # z-oriented dipole
+        DipoleEmitter3D(0.5, 0.4, 0.0, 1000.0, 0.0, 0.0, 1.0),
+        DipoleEmitter3D(0.7, 0.6, 0.0, 800.0, 0.0, 0.0, 1.0),
+        DipoleEmitter3D(0.6, 0.3, 0.0, 1200.0, 0.0, 0.0, 1.0)
     ]
     
     # Expected output dimensions

@@ -33,7 +33,7 @@ function integrate_pixels!(
         pixel_edges_x::AbstractVector,
         pixel_edges_y::AbstractVector,
         emitter::AbstractEmitter;
-        sampling::Integer = 2,
+        sampling::Union{Nothing,Integer}=nothing,
         threaded::Bool = true
     ) where {T <: Real}
     nx, ny = length(pixel_edges_x) - 1, length(pixel_edges_y) - 1
@@ -42,6 +42,7 @@ function integrate_pixels!(
             "Result array dimensions $(size(result)) do not match expected ($ny, $nx)"
         )
     )
+    _check_emitter(psf, emitter)
     scale = sqrt(typeof(psf.σ)(2)) * psf.σ
     # Integer edges or positions become floating point, so an offset cannot wrap.
     edges_x, edges_y = _float_coordinates(pixel_edges_x), _float_coordinates(pixel_edges_y)

@@ -1,39 +1,23 @@
 let
+    # Gauss-Legendre points and weights on [-1, 1] (Abramowitz and Stegun, table 25.4).
+    rules = Dict(
+        1 => ([0.0], [2.0]),
+        2 => ([-1, 1] ./ sqrt(3), [1.0, 1.0]),
+        3 => ([-1, 0, 1] .* sqrt(3 / 5), [5, 8, 5] ./ 9),
+        4 => ([-0.861136311594053, -0.339981043584856, 0.339981043584856, 0.861136311594053],
+            [0.347854845137454, 0.652145154862546, 0.652145154862546, 0.347854845137454]),
+    )
     function reference_integral(func, camera, emitter, sampling)
-        nx = length(camera.pixel_edges_x) - 1
-        ny = length(camera.pixel_edges_y) - 1
-        result = zeros(typeof(emitter.photons), ny, nx)
-
-        for ix in 1:nx, iy in 1:ny
-            x_start = camera.pixel_edges_x[ix]
-            x_end = camera.pixel_edges_x[ix + 1]
-            y_start = camera.pixel_edges_y[iy]
-            y_end = camera.pixel_edges_y[iy + 1]
-            dx = x_end - x_start
-            dy = y_end - y_start
-
-            if sampling == 1
-                x = (x_start + x_end)/2
-                y = (y_start + y_end)/2
-                value = func(x - emitter.x, y - emitter.y)
-                result[iy, ix] = value * (dx * dy)
-            else
-                dx_sample = dx / sampling
-                dy_sample = dy / sampling
-                area_factor = dx_sample * dy_sample
-                xs = range(x_start + dx_sample/2, x_end - dx_sample/2, length=sampling)
-                ys = range(y_start + dy_sample/2, y_end - dy_sample/2, length=sampling)
-                first_val = func(xs[1] - emitter.x, ys[1] - emitter.y)
-                pixel_sum = zero(typeof(first_val))
-                for x in xs, y in ys
-                    pixel_sum += func(x - emitter.x, y - emitter.y)
-                end
-                result[iy, ix] = pixel_sum * area_factor
-            end
-        end
-
-        result .*= emitter.photons
-        return result
+        ex, ey = camera.pixel_edges_x, camera.pixel_edges_y
+        points, weights = rules[sampling]
+        return [
+            emitter.photons * sum(
+                wi * wj * (ex[i + 1] - ex[i]) * (ey[j + 1] - ey[j]) / 4 * func(
+                    (ex[i] + ex[i + 1] + a * (ex[i + 1] - ex[i])) / 2 - emitter.x,
+                    (ey[j] + ey[j + 1] + b * (ey[j + 1] - ey[j])) / 2 - emitter.y
+                ) for (a, wi) in zip(points, weights), (b, wj) in zip(points, weights)
+            ) for j in 1:(length(ey) - 1), i in 1:(length(ex) - 1)
+        ]
     end
 
     cameras = (
@@ -50,7 +34,7 @@ let
         (vector, Emitter3D(0.18, 0.14, 0.12, 1.0)),
     )
 
-    @testset "Independent range reference" begin
+    @testset "Gauss-Legendre reference" begin
         for (psf, emitter) in fixtures
             func = if emitter isa Emitter2D
                 (x, y) -> psf(x, y)
@@ -62,24 +46,23 @@ let
                 for threaded in (false, true)
                     actual = integrate_pixels(psf, camera, emitter;
                         sampling=sampling, threaded=threaded)
-                    @test isequal(actual, expected)
+                    @test actual ≈ expected rtol = 1.0e-12
                 end
             end
         end
     end
 
-    @testset "Two-point endpoints" begin
-        for T in (Float32, Float64), camera in cameras
-            for edges in (T.(camera.pixel_edges_x), T.(camera.pixel_edges_y))
-                for i in 1:(length(edges) - 1)
-                    first_edge, last_edge = edges[i], edges[i + 1]
-                    step = (last_edge - first_edge) / 2
-                    first_point = first_edge + step/2
-                    last_point = last_edge - step/2
-                    points = range(first_point, last_point, length=2)
-                    @test Tuple(points) === (first_point, last_point)
-                end
+    @testset "Rules of any order" begin
+        # An n-point rule integrates polynomials to degree 2n - 1 exactly.
+        for n in (1, 2, 3, 7, 32, 40)
+            points, weights = MicroscopePSFs._gauss_rule(n)
+            @test points == -reverse(points)
+            for degree in 0:2:(2n - 2)
+                @test sum(weights .* points .^ degree) ≈ 2 / (degree + 1) rtol = 1.0e-12
             end
         end
+        @test_throws ArgumentError integrate_pixels(
+            airy, cameras[1], Emitter2D(0.18, 0.14, 1.0); sampling = 0
+        )
     end
 end

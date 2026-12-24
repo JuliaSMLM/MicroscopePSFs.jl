@@ -36,7 +36,7 @@ pixels_amplitude = integrate_pixels_amplitude(psf, camera, emitter)
 # Optional parameters
 pixels = integrate_pixels(psf, camera, emitter; 
                          support=0.5,    # 0.5μm radius around emitter
-                         sampling=2,     # 2×2 subpixel sampling
+                         sampling=4,     # 4×4 points per pixel
                          threaded=true)  # Use multithreading
 ```
 
@@ -59,11 +59,31 @@ All integration functions accept these optional parameters:
    pixels = integrate_pixels(psf, camera, emitter, support=region)
    ```
 
-2. **Sub-pixel Sampling** (`sampling`): Controls integration accuracy
+2. **Points per pixel** (`sampling`): A pixel value is the PSF integrated over the pixel, by a
+   Gauss-Legendre rule with `sampling` points per axis. By default the number follows from the
+   pixel size and λ/NA: 3 points up to a pixel of 0.4 λ/NA, and more for coarser pixels. A
+   `SplinePSF` does not know its optics, and 0.35 μm stands for λ/NA.
    ```julia
-   # Use 4×4 sampling grid within each pixel for higher accuracy
-   pixels = integrate_pixels(psf, camera, emitter, sampling=4)
+   # Fewer points are faster and less accurate
+   pixels = integrate_pixels(psf, camera, emitter, sampling=2)
    ```
+   Largest pixel error as a share of the brightest pixel, for an Airy PSF of NA 1.4 and
+   wavelength 0.6 μm over nine positions of the emitter within its pixel:
+
+   | Pixel | `sampling=1` | `sampling=2` | `sampling=3` | default |
+   |:------|:-----|:-----|:-----|:-----|
+   | 0.10 μm | 9.3% | 0.14% | 0.001% | 0.001% |
+   | 0.16 μm | 25% | 0.92% | 0.02% | 0.02% |
+   | 0.20 μm | 41% | 2.3% | 0.08% | 0.002% |
+   | 0.30 μm | 109% | 18% | 1.7% | 0.003% |
+
+   A z dipole errs more: 0.45% and 2.9% with `sampling=2` at 0.10 and 0.16 μm. Two points are too
+   few from about 0.17 μm, where the total light goes wrong as well; `integrate_pixels` warns when
+   `sampling` is above 1 and at most half of what the default would use.
+
+   `sampling=1` is the value at the pixel center times the pixel area; it is right only for a
+   [`SplinePSF`](psfs/splinepsf.md) made from pixel values. A `GaussianPSF` is integrated exactly
+   whatever the number. The time grows with the square of `sampling`.
 
 3. **Threading** (`threaded`): Controls parallelization
    ```julia

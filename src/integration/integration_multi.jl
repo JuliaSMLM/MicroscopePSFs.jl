@@ -7,7 +7,7 @@
         pixel_edges_y::AbstractVector,
         emitters::Vector{<:AbstractEmitter};
         support::Union{Real,Tuple{<:Real,<:Real,<:Real,<:Real}} = Inf,
-        sampling::Integer=2,
+        sampling::Union{Nothing,Integer}=nothing,
         threaded::Bool=true
     )
 
@@ -20,7 +20,7 @@ Integrate PSF intensity over camera pixels for multiple emitters with optional s
 - `support`: Region to calculate for each emitter (default: Inf = full image)
   - If Real: radius in microns around each emitter
   - If Tuple: explicit (x_min, x_max, y_min, y_max) in microns (fixed region for all emitters)
-- `sampling`: Subpixel sampling density (default: 2)
+- `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
 - `threaded`: Whether to use multi-threading for integration (default: true)
   Set to false when using with automatic differentiation frameworks
 
@@ -38,7 +38,7 @@ function integrate_pixels(
     pixel_edges_y::AbstractVector,
     emitters::Vector{<:AbstractEmitter};
     support::Union{Real,Tuple{<:Real,<:Real,<:Real,<:Real}} = Inf,
-    sampling::Integer=2,
+    sampling::Union{Nothing,Integer}=nothing,
     threaded::Bool=true
 )
     # Return zeros if no emitters
@@ -78,7 +78,7 @@ end
         camera::AbstractCamera,
         emitters::Vector{<:AbstractEmitter};
         support::Union{Real,Tuple{<:Real,<:Real,<:Real,<:Real}} = Inf,
-        sampling::Integer=2,
+        sampling::Union{Nothing,Integer}=nothing,
         threaded::Bool=true
     )
 
@@ -90,7 +90,7 @@ This version takes a camera object instead of explicit pixel edges.
 - `camera`: Camera geometry defining pixel edges
 - `emitters`: Vector of emitters with position information
 - `support`: Region to calculate for each emitter (default: Inf = full image)
-- `sampling`: Subpixel sampling density (default: 2)
+- `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
 - `threaded`: Whether to use multi-threading for integration (default: true)
 
 # Returns
@@ -102,7 +102,7 @@ function integrate_pixels(
     camera::AbstractCamera,
     emitters::Vector{<:AbstractEmitter};
     support::Union{Real,Tuple{<:Real,<:Real,<:Real,<:Real}} = Inf,
-    sampling::Integer=2,
+    sampling::Union{Nothing,Integer}=nothing,
     threaded::Bool=true
 )
     # Delegate to the version that takes pixel edges
@@ -124,7 +124,7 @@ end
         pixel_edges_y::AbstractVector,
         emitters::Vector{<:AbstractEmitter};
         support::Union{Real,Tuple{<:Real,<:Real,<:Real,<:Real}} = Inf,
-        sampling::Integer=2,
+        sampling::Union{Nothing,Integer}=nothing,
         threaded::Bool=true
     )
 
@@ -135,7 +135,7 @@ Integrate PSF complex amplitude over camera pixels for multiple emitters with op
 - `pixel_edges_x`, `pixel_edges_y`: Arrays defining pixel edge coordinates
 - `emitters`: Vector of emitters with position information
 - `support`: Region to calculate for each emitter (default: Inf = full image)
-- `sampling`: Subpixel sampling density (default: 2)
+- `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
 - `threaded`: Whether to use multi-threading for integration (default: true)
 
 # Returns
@@ -156,7 +156,7 @@ function integrate_pixels_amplitude(
     pixel_edges_y::AbstractVector,
     emitters::Vector{<:AbstractEmitter};
     support::Union{Real,Tuple{<:Real,<:Real,<:Real,<:Real}} = Inf,
-    sampling::Integer=2,
+    sampling::Union{Nothing,Integer}=nothing,
     threaded::Bool=true
 )
     _check_amplitude_integration(psf, support)
@@ -191,7 +191,7 @@ end
         camera::AbstractCamera,
         emitters::Vector{<:AbstractEmitter};
         support::Union{Real,Tuple{<:Real,<:Real,<:Real,<:Real}} = Inf,
-        sampling::Integer=2,
+        sampling::Union{Nothing,Integer}=nothing,
         threaded::Bool=true
     )
 
@@ -203,7 +203,7 @@ This version takes a camera object instead of explicit pixel edges.
 - `camera`: Camera geometry defining pixel edges
 - `emitters`: Vector of emitters with position information
 - `support`: Region to calculate for each emitter (default: Inf = full image)
-- `sampling`: Subpixel sampling density (default: 2)
+- `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
 - `threaded`: Whether to use multi-threading for integration (default: true)
 
 # Returns
@@ -220,7 +220,7 @@ function integrate_pixels_amplitude(
     camera::AbstractCamera,
     emitters::Vector{<:AbstractEmitter};
     support::Union{Real,Tuple{<:Real,<:Real,<:Real,<:Real}} = Inf,
-    sampling::Integer=2,
+    sampling::Union{Nothing,Integer}=nothing,
     threaded::Bool=true
 )
     # Delegate to the version that takes pixel edges
