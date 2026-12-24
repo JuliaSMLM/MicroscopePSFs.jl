@@ -113,10 +113,13 @@ end
 
 # Lateral length that sets how fast an intensity can vary, in microns: λ/NA for a pupil
 # model, whose intensity holds no spatial frequency above 2NA/λ. A spline table does not
-# know its optics, and its step says nothing about them, so it gets λ/NA at high NA.
+# know its optics, so it gets λ/NA at high NA, or two of its steps where that is longer: it
+# holds nothing finer, and a table in nanometers then gets as many points as one in microns.
 _lateral_scale(::AbstractPSF) = Inf
 _lateral_scale(psf::Union{AiryPSF,ScalarPSF,VectorPSF}) = psf.λ / psf.nₐ
-_lateral_scale(::SplinePSF) = 0.35
+_lateral_scale(psf::SplinePSF) = max(0.35,
+    2 * (psf.x_max - psf.x_min) / (size(psf.spline, 2) - 1),
+    2 * (psf.y_max - psf.y_min) / (size(psf.spline, 1) - 1))
 
 # Points per axis that integrate a PSF over a pixel to about 0.1 percent of the brightest
 # pixel. The error of the rule depends only on the pixel width in units of λ/NA.
@@ -139,6 +142,10 @@ function _points_per_axis(sampling::Integer, psf::AbstractPSF, width)
         "percent or more, and so is the light in the image. Omit sampling to choose enough" maxlog = 1
     return sampling
 end
+# The keyword as the caller gave it, or none: a PSF type of the user's own may have an
+# `integrate_pixels!` whose `sampling` takes an integer only.
+_given(::Nothing) = (;)
+_given(sampling::Integer) = (; sampling)
 _widest_pixel(edges) = maximum(
     i -> Float64(_primal(_float_coordinate(edges[i + 1]) - _float_coordinate(edges[i]))),
     1:(length(edges) - 1); init = 0.0)
@@ -161,11 +168,13 @@ end
 # so below it they would grow and make light.
 _lowest_depth(::AbstractPSF) = -Inf
 _lowest_depth(psf::VectorPSF) = _lowest_depth(psf.nₐ, psf.n_medium)
-_lowest_depth(nₐ::Real, n_medium::Real) = nₐ > n_medium ? 0.0 : -Inf
+_lowest_depth(nₐ::Real, n_medium::Real) =
+    nₐ > n_medium && !_same_optics(nₐ, n_medium) ? 0.0 : -Inf
 
 # A picometer of allowance: a depth summed to zero may round to just below it.
+const _DEPTH_ROUNDING = 1e-6
 function _check_depth(z, lowest)
-    _primal(z) < lowest - 1e-6 && throw(ArgumentError(
+    _primal(z) < lowest - _DEPTH_ROUNDING && throw(ArgumentError(
         "Emitter z=$z μm is below $lowest μm, which is the coverslip of a VectorPSF whose NA " *
         "exceeds n_medium. Its waves past the critical angle grow without bound there, and " *
         "the image would hold more light than was emitted. z is the depth above the " *
@@ -183,15 +192,16 @@ function _check_dipole(psf::AbstractPSF, emitter::DipoleEmitter3D)
         @warn "This PSF does not say which dipole it models, so the orientation of a " *
             "DipoleEmitter3D is not used. The image is right if the PSF was made for that " *
             "orientation, as a SplinePSF of a fixed dipole is; otherwise use " *
-            "VectorPSF(nₐ, λ, emitter.dipole; ...)" maxlog = 1
+            "VectorPSF(nₐ, λ, emitter.dipole; ...)" _id = (:dipole, objectid(psf)) maxlog = 1
         return nothing
     end
     isnothing(model) && throw(ArgumentError(
         "This PSF models a rotating dipole, so it cannot image the orientation of a " *
         "DipoleEmitter3D; use VectorPSF(nₐ, λ, emitter.dipole; ...), or an Emitter3D"))
     a, b = float.([model.px, model.py, model.pz]), float.([own.px, own.py, own.pz])
-    # The two ends of a dipole are the same dipole.
-    norm(cross(a, b)) <= sqrt(max(eps(eltype(a)), eps(eltype(b)))) || throw(ArgumentError(
+    # The two ends of a dipole are the same dipole. An angle of 1e-3 between them, more than a
+    # rounded orientation has, moves an image by 0.1 percent of its peak.
+    norm(cross(a, b)) <= 1e-3 || throw(ArgumentError(
         "The emitter's dipole $(Tuple(b)) is not the PSF's $(Tuple(a)), and the image is " *
         "the PSF's; build a VectorPSF with the emitter's dipole"))
     return nothing

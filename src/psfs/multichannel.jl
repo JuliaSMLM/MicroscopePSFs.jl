@@ -323,7 +323,7 @@ function integrate_pixels_amplitude(
     sampling::Union{Nothing,Integer}=nothing, threaded::Bool=true
 )
     return integrate_pixels_amplitude(psf, camera.pixel_edges_x, camera.pixel_edges_y,
-        emitter; support=support, sampling=sampling, threaded=threaded)
+        emitter; support=support, _given(sampling)..., threaded=threaded)
 end
 
 function integrate_pixels_amplitude(
@@ -333,7 +333,7 @@ function integrate_pixels_amplitude(
     sampling::Union{Nothing,Integer}=nothing, threaded::Bool=true
 )
     return integrate_pixels_amplitude(psf, camera.pixel_edges_x, camera.pixel_edges_y,
-        emitters; support=support, sampling=sampling, threaded=threaded)
+        emitters; support=support, _given(sampling)..., threaded=threaded)
 end
 
 _amplitude_output_dims(p::Union{PlanePSF,AnalyzerPSF,FourPiPSF}) =

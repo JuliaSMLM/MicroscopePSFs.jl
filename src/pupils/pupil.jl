@@ -14,7 +14,7 @@ end
 @noinline function _warn_micron_length(name, value, lo, hi)
     @warn "$name = $value is outside $lo to $hi μm. Lengths are in microns (600 nm is 0.6); " *
         "in another unit an image is right only if every length is in it, pixel edges and " *
-        "emitter positions included" maxlog = 1
+        "emitter positions included" _id = (name, value) maxlog = 1
     return nothing
 end
 _check_wavelength(λ::Real) = _check_micron_length("Wavelength λ", λ, 0.1, 10)
@@ -72,12 +72,12 @@ kpixelsize(p::PupilFunction) = 2kmax(p) / (size(p.field, 1) - 1)
 # Float32, which rounds by up to 6e-8 and leaves no trace in the type.
 _same_optics(a::Real, b::Real) = isapprox(a, b; rtol=1e-6)
 
-# Whether two pupils have the same field inside the aperture, whatever their scale.
+# Whether two pupils give the same image: the same field inside the aperture, up to a factor.
 function _same_pupil(a::PupilFunction, b::PupilFunction)
     size(a.field) == size(b.field) || return false
     inside = [_pupil_sample(a, I[2], I[1])[4] for I in CartesianIndices(a.field)]
     u, v = a.field[inside], b.field[inside]
-    iszero(u) || iszero(v) ? false : isapprox(u ./ norm(u), v ./ norm(v); rtol=1e-5)
+    return !iszero(v) && isapprox(u, v .* (dot(v, u) / dot(v, v)); rtol=1e-3)
 end
 
 # The pupil sum resolves a defocus while its phase turns by less than a quarter cycle from

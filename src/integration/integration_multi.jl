@@ -61,7 +61,7 @@ function integrate_pixels(
             pixel_edges_y,
             emitter;
             support=support,
-            sampling=sampling,
+            _given(sampling)...,
             threaded=threaded
         )
         
@@ -112,7 +112,7 @@ function integrate_pixels(
         camera.pixel_edges_y,
         emitters;
         support=support,
-        sampling=sampling,
+        _given(sampling)...,
         threaded=threaded
     )
 end
@@ -174,7 +174,7 @@ function integrate_pixels_amplitude(
             pixel_edges_y,
             emitter;
             support=support,
-            sampling=sampling,
+            _given(sampling)...,
             threaded=threaded
         )
         
@@ -230,7 +230,7 @@ function integrate_pixels_amplitude(
         camera.pixel_edges_y,
         emitters;
         support=support,
-        sampling=sampling,
+        _given(sampling)...,
         threaded=threaded
     )
 end

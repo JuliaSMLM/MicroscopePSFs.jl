@@ -58,7 +58,7 @@ SplinePSF(psf_image::AbstractArray{<:Real,2},
 ```julia
 SplinePSF(psf::AbstractPSF; 
           lateral_range::Float64=2.0,
-          axial_range::Union{Nothing,Float64}=nothing,
+          axial_range::Float64=1.0,
           lateral_step::Float64=0.05,
           axial_step::Float64=0.1,
           order::Integer=3)
@@ -70,9 +70,10 @@ SplinePSF(psf::AbstractPSF;
 - `x_range`, `y_range`, `z_range`: Coordinate ranges for the grid points
 - `order`: Interpolation order (default: 3 for cubic B-splines)
 - `lateral_range`: Half-width of lateral (xy) sampling range in microns
-- `axial_range`: Half-width of axial (z) sampling range in microns (default: 1.0). A `VectorPSF`
-  whose NA exceeds `n_medium` has no image below the coverslip: its table runs from z = 0 up to this
-  range, and an `axial_range` given for it warns that emitters below the coverslip come out dark
+- `axial_range`: Half-width of axial (z) sampling range in microns. A `VectorPSF` whose NA exceeds
+  `n_medium` has no image below the coverslip: emitters there are outside its table, and dark. When you
+  give the z range yourself, start it a few steps below 0: the samples there make the table accurate just
+  above the coverslip
 - `lateral_step`: Step size in microns for lateral sampling
 - `axial_step`: Step size in microns for axial sampling
 
@@ -81,7 +82,7 @@ SplinePSF(psf::AbstractPSF;
 - **Performance Acceleration**: Images take 100 to 300 times less time than from the pupil models
 - **Experimental PSF Support**: Can represent measured PSF data from calibration beads
 - **Smooth Interpolation**: Cubic splines provide continuous second derivatives, except where
-  the interpolation dips below zero between samples: the intensity is cut off at zero there
+  the interpolation dips below zero between non-negative samples: the intensity is cut off at zero there
 - **Flexible Precision**: Trade-off between accuracy and speed via grid density
 
 ## B-Spline Interpolation Orders

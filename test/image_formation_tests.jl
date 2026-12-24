@@ -6,6 +6,15 @@ struct OwnDipolePSF <: MicroscopePSFs.Abstract3DPSF{Float64}
 end
 (p::OwnDipolePSF)(x::Real, y::Real, z::Real) = p.psf(x, y, z)
 
+# And one that forms its own images, with the keywords the package's methods had in 0.5.7.
+struct OwnImagePSF <: MicroscopePSFs.Abstract2DPSF{Float64} end
+function MicroscopePSFs.integrate_pixels!(
+        result::AbstractMatrix{T}, ::OwnImagePSF, ::AbstractVector, ::AbstractVector,
+        ::AbstractEmitter; sampling::Integer = 2, threaded::Bool = true,
+    ) where {T <: Real}
+    return fill!(result, sampling)
+end
+
 @testset "Image formation" begin
     M = MicroscopePSFs
     # Average over n × n equally spaced points; its error falls as 1/n², so n = 120 leaves
@@ -55,6 +64,15 @@ end
         @test_logs (:warn, r"too coarse for 32 points") match_mode = :any integrate_pixels(
             airy, [0.0, 5.0], [0.0, 5.0], Emitter2D(1.0, 1.0, 1.0)
         )
+    end
+
+    @testset "A PSF type may form its own images" begin
+        camera, emitter = IdealCamera(3, 3, 0.1), Emitter2D(0.1, 0.1, 1.0)
+        for target in ((camera,), (camera.pixel_edges_x, camera.pixel_edges_y))
+            @test integrate_pixels(OwnImagePSF(), target..., emitter) == fill(2, 3, 3)
+            @test integrate_pixels(OwnImagePSF(), target..., [emitter]) == fill(2, 3, 3)
+            @test integrate_pixels(OwnImagePSF(), target..., emitter; sampling = 5) == fill(5, 3, 3)
+        end
     end
 
     @testset "Too few points for the pixel warns" begin
@@ -107,41 +125,60 @@ end
         @test isfinite(matched(0.0, 0.0, -0.5))
     end
 
-    @testset "A table reaches every depth its PSF has" begin
+    @testset "A table images from the coverslip up" begin
         psf = VectorPSF(1.4, 0.6; grid_size = 16)
-        matched = VectorPSF(1.4, 0.6; n_medium = 1.518, n_coverslip = 1.518,
-            n_immersion = 1.518, grid_size = 16)
-        coarse = (lateral_range = 1.0, lateral_step = 0.5, axial_step = 0.2)
-        cut = r"runs from z = -?0.\d to 0.\d μm, not from"
-        # A range that reaches below the coverslip starts at it, and still reaches its upper end.
-        for (table_of, half, samples) in (
-                (psf, 0.8, 0.0:0.2:0.8), (psf, 0.5, 0.0:0.2:0.6), (psf, 0.1, 0.0:0.2:0.2),
-                (PlanePSF(psf; dz = 0.2), 0.4, -0.2:0.2:0.4),
+        plane(dz) = PlanePSF(psf; dz)
+        across = -1.0:0.05:1.0
+        # Its samples may lie below the coverslip, where the PSF itself refuses a depth. They make
+        # it as accurate just above the coverslip as elsewhere, and are not imaged.
+        for (source, coverslip, table) in (
+                (psf, 0.0, SplinePSF(psf; lateral_range = 1.0)),
+                (psf, 0.0, SplinePSF(psf; lateral_range = 1.0, axial_range = 0.4)),
+                (psf, 0.0, SplinePSF(psf, across, across, -0.35:0.1:0.45)),
+                (plane(-0.2), 0.2, SplinePSF(plane(-0.2), across, across, -0.2:0.1:0.6)),
             )
-            table = @test_logs (:warn, cut) match_mode = :any SplinePSF(
-                table_of; coarse..., axial_range = half
-            )
-            @test table.z_range ≈ samples
-            @test table(0.1, 0.2, half) ≈ SplinePSF(
-                table_of, -1.0:0.5:1.0, -1.0:0.5:1.0, samples
-            )(0.1, 0.2, half)
+            shown = -0.5:0.1:0.5
+            for z in coverslip .+ (0.0, 0.05, 0.15)
+                truth = [source(x, y, z) for y in shown, x in shown]
+                @test worst([table(x, y, z) for y in shown, x in shown], truth) < 0.005
+            end
+            @test table(0.1, 0.2, coverslip - 1.0e-9) > 0    # rounding, not a depth
+            @test table(0.1, 0.2, coverslip - 0.05) == 0
+            below = Emitter3D(0.0, 0.0, coverslip - 0.05, 100.0)
+            @test (@test_logs (:warn, r"outside SplinePSF z range") iszero(
+                integrate_pixels(table, shown, shown, below)))
+            mktempdir() do dir
+                loaded = load_psf(save_psf(joinpath(dir, "table.h5"), table))
+                @test loaded(0.1, 0.2, coverslip + 0.05) == table(0.1, 0.2, coverslip + 0.05)
+                @test loaded(0.1, 0.2, coverslip - 0.05) == 0
+            end
         end
-        Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
-            @test_throws r"no image below 0.4 μm" SplinePSF(
-                PlanePSF(psf; dz = -0.4); coarse..., axial_range = 0.4
-            )
+        # The light below the coverslip is no reason to warn.
+        far = -4.5:0.15:4.5
+        @test_logs SplinePSF(VectorPSF(1.49, 0.6; grid_size = 32), far, far, -0.4:0.2:0.4)
+        @test_throws r"below 0.0 μm, the coverslip" SplinePSF(psf, across, across, -0.4:0.1:-0.1)
+        @test_throws r"below 0.2 μm" SplinePSF(plane(-0.2), across, across)
+        # NA and sample index that differ by rounding leave no wave past the critical angle.
+        @test isfinite(VectorPSF(1.33f0, 0.6; n_medium = 1.33, grid_size = 16)(0.0, 0.0, -0.1))
+    end
+
+    @testset "A table keeps negative samples" begin
+        # A stack with its background subtracted: noise around zero must average out.
+        across = -1.0:0.1:1.0
+        clean = [GaussianPSF(0.15)(x, y) for y in across, x in across]
+        noise = [0.5 * (-1)^(i + j) for i in eachindex(across), j in eachindex(across)]
+        for order in (1, 3)
+            noisy = SplinePSF(clean .+ noise, across, across; order)
+            @test noisy(0.8, 0.9) ≈ -0.5
+            shown = -0.75:0.1:0.75
+            emitter = Emitter2D(0.0, 0.0, 1.0)
+            @test sum(integrate_pixels(noisy, shown, shown, emitter; sampling = 1)) ≈
+                sum(integrate_pixels(SplinePSF(clean, across, across; order), shown, shown,
+                    emitter; sampling = 1)) atol = 0.01
         end
-        # Nothing is cut here, so nothing is said about it.
-        for (table_of, asked, samples) in (
-                (PlanePSF(psf; dz = 0.4), (axial_range = 0.4,), -0.4:0.2:0.4),
-                (matched, (axial_range = 0.8,), -0.8:0.2:0.8),
-                (psf, (), 0.0:0.2:1.0), (PlanePSF(psf; dz = 0.2), (), -0.2:0.2:1.0),
-                (PlanePSF(psf; dz = -1.5), (), 1.5:0.2:2.5), (matched, (), -1.0:0.2:1.0),
-            )
-            logs, table = Test.collect_test_logs(() -> SplinePSF(table_of; coarse..., asked...))
-            @test !any(log -> occursin("runs from", log.message), logs)
-            @test table.z_range ≈ samples
-        end
+        coarse = -1.0:0.25:1.0    # dips between non-negative samples are still cut off
+        dipping = SplinePSF([GaussianPSF(0.13)(x, y) for y in coarse, x in coarse], coarse, coarse)
+        @test minimum(dipping(x, 0.0) for x in -1:0.01:1) == 0
     end
 
     @testset "Defocus beyond the pupil grid warns" begin
@@ -211,6 +248,13 @@ end
         @test_throws r"models a rotating dipole" integrate_pixels(
             VectorPSF(1.4, 0.6; grid_size = 16), camera, emitter(z_dipole)
         )
+        # An orientation from a text file or a Float32 array is still the same one.
+        tilted = VectorPSF(1.4, 0.6, DipoleVector(sqrt(3) / 2, 0.0, 0.5); grid_size = 16)
+        @test integrate_pixels(tilted, camera, emitter(DipoleVector(0.866, 0.0, 0.5))) ==
+            integrate_pixels(tilted, camera, Emitter3D(0.3, 0.3, 0.1, 100.0))
+        @test_throws r"not the PSF's" integrate_pixels(
+            tilted, camera, emitter(DipoleVector(0.86, 0.0, 0.5))
+        )
         # A PSF that does not say which dipole it models may be right: a table of this one is.
         for psf in (
                 SplinePSF(fixed, -2.0:0.5:2.0, -2.0:0.5:2.0, 0.0:0.2:0.4), OwnDipolePSF(fixed),
@@ -238,12 +282,11 @@ end
             file = save_psf(joinpath(dir, "psf.h5"), absorbing)
             loaded = @test_logs (:warn, r"energy is 0.64") match_mode = :any load_psf(file)
             @test loaded(0.1, 0.2, 0.3) ≈ absorbing(0.1, 0.2, 0.3)
-            # Files of the first format hold less for another reason: they load normalized.
-            M.HDF5.h5open(file, "r+") do f
-                M.HDF5.delete_attribute(f, "io_version")
-                M.HDF5.attributes(f)["io_version"] = "1.0.0"
-            end
-            loaded = @test_logs (:warn, r"has energy 0.64") match_mode = :any load_psf(file)
+            # Files written before 0.5.7 may hold a pupil normalized over its square: they load
+            # normalized over the aperture.
+            pupil.field ./= sqrt(sum(abs2, pupil.field) * M.kpixelsize(pupil)^2)
+            save_psf(file, ScalarPSF(1.4, 0.6, 1.518, pupil))
+            loaded = @test_logs (:warn, r"has energy 0.67") match_mode = :any load_psf(file)
             @test loaded(0.1, 0.2, 0.3) ≈ keyword(0.1, 0.2, 0.3)
         end
     end
@@ -259,6 +302,9 @@ end
         @test_throws r"supply one" make(; pupil = own, pupil_data = other.field)
         @test_throws r"supply one" make(; pupil = own, pupil_data = ones(ComplexF64, 8, 8))
         zc32 = ZernikeCoefficients(Float32.(zc.mag), Float32.(zc.phase))
+        piston = ZernikeCoefficients(copy(zc.mag), zc.phase .+ [0.7; zeros(5)])
+        @test make(; pupil = own, zernike_coeffs = piston)(0.1, 0.2, 0.3) ≈
+            make(; pupil = own)(0.1, 0.2, 0.3)
         for psf in (
                 make(; pupil = own, zernike_coeffs = zc), make(; pupil = own, zernike_coeffs = zc32),
                 make(; pupil_data = 3 .* own.field, zernike_coeffs = zc),
@@ -351,6 +397,18 @@ end
             nanometers = @test_logs (:warn, r"in microns") image(make(1000.0), 1000.0, 0.3)
             @test nanometers ≈ image(make(1.0), 1.0, 0.3) rtol = 1.0e-10
         end
+        across = -1.6:0.05:1.6
+        density = [GaussianPSF(0.13)(x, y) for y in across, x in across]
+        table(unit) = SplinePSF(density ./ unit^2, unit .* across, unit .* across)
+        nanometers = @test_logs image(table(1000.0), 1000.0, 0.0)
+        @test nanometers ≈ image(table(1.0), 1.0, 0.0) rtol = 1.0e-3
+        # Said once for every length, so that one right use does not hide a wrong one.
+        shown = IOBuffer()
+        Base.CoreLogging.with_logger(Base.CoreLogging.ConsoleLogger(shown)) do
+            foreach(λ -> AiryPSF(1.4, λ), (600.0, 600.0, 700.0))
+            GaussianPSF(600.0)
+        end
+        @test count("in microns", String(take!(shown))) == 3
     end
 
     @testset "A rotating vector PSF keeps its precision" begin

@@ -122,7 +122,8 @@ optical parameter as `Float32`.
 
 A `SplinePSF` reproduces the samples it was built from. Between samples, cubic
 interpolation can dip below zero, most where the samples are coarse compared with the width
-of the PSF; the interpolated intensity is cut off at zero there.
+of the PSF; the interpolated intensity is cut off at zero there. A table with negative samples, such as a
+measured stack with its background subtracted, is interpolated as given.
 
 `Float32` results carry `Float32` rounding, which grows with the size of the intermediate
 values: the defocus phase, about 2π z n / λ, and positions far from the origin. For

@@ -121,8 +121,8 @@ struct ScalarPSF{T} <: Abstract3DPSF{T}
             "The pupil's energy is $energy; it must be finite and positive"))
         isapprox(energy, 1; atol=0.01) || @warn "The pupil's energy is " *
             "$(round(energy; sigdigits=4)), so images hold that many times the photons. " *
-            "That is right for a pupil that absorbs light; otherwise use " *
-            "ScalarPSF(nₐ, λ, n; pupil), which normalizes a copy" maxlog = 1
+            "Only a pupil that absorbs light has less than 1; for any other, " *
+            "ScalarPSF(nₐ, λ, n; pupil) normalizes a copy"
         zc = zernike_coeffs
         if !isnothing(zc) && !(zc isa ZernikeCoefficients{T})
             zc = ZernikeCoefficients(T.(zc.mag), T.(zc.phase))
@@ -177,6 +177,7 @@ A point spread function (PSF) represented as a B-spline interpolation.
 - `x_min`, `x_max`, `y_min`, `y_max`, `z_min`, `z_max`: Cached bounds for fast evaluation
 - `original_grid`: Original grid data used to create the interpolation
 - `interp_order`: Interpolation order used (0=constant, 1=linear, 3=cubic)
+- `signed`: Whether the grid holds negative samples, which are then kept
 
 # Notes
 - Coordinates and ranges are in physical units (typically microns)
@@ -197,5 +198,12 @@ struct SplinePSF{T<:AbstractFloat, IT<:AbstractInterpolation} <: AbstractPSF
     z_max::T
     original_grid::Array{T}
     interp_order::Int
+    signed::Bool
 end
+
+# The last field follows from the grid.
+(::Type{S})(spline, x_range, y_range, z_range, x_min, x_max, y_min, y_max, z_min, z_max,
+        original_grid, interp_order) where {S<:SplinePSF} =
+    S(spline, x_range, y_range, z_range, x_min, x_max, y_min, y_max, z_min, z_max,
+        original_grid, interp_order, any(<(0), original_grid))
 

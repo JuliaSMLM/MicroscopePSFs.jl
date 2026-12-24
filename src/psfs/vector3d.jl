@@ -279,7 +279,8 @@ function _calculate_field_amplitude(
     if isnan(x) || isnan(y) || isnan(z)
         return fill!(result, Complex{T}(NaN, NaN))
     end
-    _check_vector_depth(pupil, nₐ, λ, n_medium, n_immersion, z_stage, z)
+    _check_depth(z, _lowest_depth(nₐ, n_medium))
+    _check_vector_defocus(pupil, nₐ, λ, n_medium, n_immersion, z_stage, z)
     halfwidth = _alias_free_halfwidth(pupil)
     if _outside_field_window(x, halfwidth) || _outside_field_window(y, halfwidth)
         return result
@@ -317,12 +318,9 @@ function _calculate_field_amplitude(
     return result
 end
 
-function _check_vector_depth(pupil, nₐ, λ, n_medium, n_immersion, z_stage, z)
-    _check_depth(z, _lowest_depth(nₐ, n_medium))
+_check_vector_defocus(pupil, nₐ, λ, n_medium, n_immersion, z_stage, z) =
     _check_defocus_sampling(kpixelsize(pupil), size(pupil.Ex.field, 1),
         0.95 * min(nₐ, n_medium) / λ, (z, n_medium / λ), (-z_stage, n_immersion / λ))
-    return nothing
-end
 
 """
     amplitude(psf::VectorPSF, x::Real, y::Real, z::Real)
@@ -397,7 +395,8 @@ _lateral_limits(psf::VectorPSF) = _window_limits(first(psf.vector_pupils))
 
 function _dipole_field_grids(psf::VectorPSF{T}, xs, ys, z::Real) where {T}
     p = first(psf.vector_pupils)    # all share their optics and grid
-    _check_vector_depth(p, psf.nₐ, psf.λ, psf.n_medium, psf.n_immersion, psf.z_stage, z)
+    # Not refused below the coverslip, where a table has samples; an image checks its emitter.
+    _check_vector_defocus(p, psf.nₐ, psf.λ, psf.n_medium, psf.n_immersion, psf.z_stage, z)
     N, kmax_val, halfwidth = size(p.Ex.field, 1), psf.nₐ / psf.λ, _alias_free_halfwidth(p)
     kpixel, center = 2 * kmax_val / (N - 1), (N + 1) / 2
     axial = map(CartesianIndices(p.Ex.field)) do I
@@ -563,7 +562,7 @@ function integrate_pixels_amplitude!(
 ) where T <: Real
     return integrate_pixels_amplitude!(result, psf,
         camera.pixel_edges_x, camera.pixel_edges_y, emitter;
-        sampling=sampling, threaded=threaded)
+        _given(sampling)..., threaded=threaded)
 end
 
 """
@@ -600,7 +599,7 @@ function integrate_pixels_amplitude(
     threaded::Bool=true
 )
     return integrate_pixels_amplitude(psf, camera.pixel_edges_x, camera.pixel_edges_y,
-        emitter; sampling=sampling, threaded=threaded)
+        emitter; _given(sampling)..., threaded=threaded)
 end
 
 """
@@ -641,7 +640,7 @@ function integrate_pixels_amplitude(
     threaded::Bool=true
 )
     return integrate_pixels_amplitude(psf, camera.pixel_edges_x, camera.pixel_edges_y,
-        emitters; sampling=sampling, threaded=threaded)
+        emitters; _given(sampling)..., threaded=threaded)
 end
 
 
