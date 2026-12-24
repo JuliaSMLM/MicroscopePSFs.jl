@@ -351,6 +351,22 @@ function _axial_samples(half, step, lowest)
     return range(-half, half; step)
 end
 
+# Interpolations clamps a coordinate on an end of the table, by the sign of its derivative for a
+# number of ForwardDiff, and any coordinate whose lookup rounds past the last sample. A clamped
+# coordinate has no derivative, so these two move inside by a few units of rounding, derivatives
+# and all: the shift is a constant, since one computed from u would cancel its derivative. Any
+# other number stays, and an end sample is met exactly.
+@inline function _off_the_end(u, spline, d, lo, hi)
+    p, δ = _primal(u), _end_margin(lo, hi)
+    lo + δ <= p <= hi - δ && return u + zero(δ)
+    p === u && !_past_the_end(spline, d, p) && return u + zero(δ)
+    return p < lo + δ ? u + δ : u - δ
+end
+_past_the_end(spline::ScaledInterpolation, d, p) =
+    Interpolations.coordlookup(spline.ranges[d], p) > length(spline.ranges[d])
+_past_the_end(spline, d, p) = false    # a table built by hand
+_end_margin(lo, hi) = 4e-15 * max(abs(lo), abs(hi))
+
 # --- Define evaluation for 3D PSF ---
 
 """
@@ -385,19 +401,20 @@ function (psf::SplinePSF)(x::Real, y::Real, z::Real)
     isfinite(x) && isfinite(y) && isfinite(z) || return NaN
 
     # Check bounds using cached Float64 values (avoids type-instability from first/last on ranges)
-    if x < psf.x_min || x > psf.x_max ||
-       y < psf.y_min || y > psf.y_max ||
-       z < psf.z_min || z > psf.z_max
+    if _outside(x, psf.x_min, psf.x_max) || _outside(y, psf.y_min, psf.y_max) ||
+       _outside(z, psf.z_min, psf.z_max)
         return zero(Float64)
     end
 
     # Evaluate using the scaled interpolant.
     # Note the order: since our data is (y, x, z), we call it as (y, x, z).
-    return _nonnegative(psf.spline(y, x, z))
+    return _nonnegative(psf.spline(_off_the_end(y, psf.spline, 1, psf.y_min, psf.y_max),
+        _off_the_end(x, psf.spline, 2, psf.x_min, psf.x_max),
+        _off_the_end(z, psf.spline, 3, psf.z_min, psf.z_max)))
 end
 
 # Cubic interpolation can dip below zero between samples; an intensity cannot. NaN stays NaN.
-_nonnegative(v::Real) = max(v, zero(v))
+_nonnegative(v::Real) = ifelse(_primal(v) < 0, zero(v), v)
 
 # --- Define evaluation for 2D PSF ---
 
@@ -428,10 +445,11 @@ intensity = spline_psf(0.1, 0.2)
 function (psf::SplinePSF)(x::Real, y::Real)
     isfinite(x) && isfinite(y) || return NaN
     # Check bounds using cached Float64 values
-    if x < psf.x_min || x > psf.x_max ||
-       y < psf.y_min || y > psf.y_max
+    if _outside(x, psf.x_min, psf.x_max) || _outside(y, psf.y_min, psf.y_max)
         return zero(Float64)
     end
+    y = _off_the_end(y, psf.spline, 1, psf.y_min, psf.y_max)
+    x = _off_the_end(x, psf.spline, 2, psf.x_min, psf.x_max)
 
     # For 2D PSFs
     if psf.z_range === nothing
@@ -487,16 +505,26 @@ function _axis_weights(spline, d, coordinates)
     end
 end
 
+# Whether any of them is on an end is asked once, which keeps the loop above fast.
+function _axis_weights(spline, d, coordinates, lo, hi)
+    δ = _end_margin(lo, hi)
+    all(u -> lo + δ <= _primal(u) <= hi - δ, coordinates) &&
+        return _axis_weights(spline, d, coordinates)
+    return _axis_weights(
+        spline, d, map(u -> _off_the_end(u, spline, d, lo, hi), coordinates))
+end
+
 function _separable_grid(::typeof(_intensity), psf::SplinePSF, xs, ys, z::Vararg{Real})
     spline = psf.spline
     # A 3D table asked for a point without z gives its plane at z = 0.
     depth = ndims(spline) == 3 && isempty(z) ? (0.0,) : z
-    dark = any(z -> z < psf.z_min || z > psf.z_max, depth)
+    dark = any(z -> _outside(z, psf.z_min, psf.z_max), depth)
     return _spline_grid(Interpolations.coefficients(spline),
-        _axis_weights(spline, 2, xs), _axis_weights(spline, 1, ys),
-        isempty(depth) ? nothing : only(_axis_weights(spline, 3, depth)),
-        [dark || x < psf.x_min || x > psf.x_max for x in xs],
-        [j for (j, y) in enumerate(ys) if y < psf.y_min || y > psf.y_max])
+        _axis_weights(spline, 2, xs, psf.x_min, psf.x_max),
+        _axis_weights(spline, 1, ys, psf.y_min, psf.y_max),
+        isempty(depth) ? nothing : only(_axis_weights(spline, 3, depth, psf.z_min, psf.z_max)),
+        [dark || _outside(x, psf.x_min, psf.x_max) for x in xs],
+        [j for (j, y) in enumerate(ys) if _outside(y, psf.y_min, psf.y_max)])
 end
 
 function _spline_grid(coefs, x::Vector{<:Interpolations.WeightedAdjIndex{L}}, y, z,
@@ -610,7 +638,7 @@ function integrate_pixels!(
         threaded::Bool = true
     ) where {T <: Real}
     if supports_3d(psf) && has_z_coordinate(emitter)
-        if isfinite(emitter.z) && (emitter.z < psf.z_min || emitter.z > psf.z_max)
+        if isfinite(emitter.z) && _outside(emitter.z, psf.z_min, psf.z_max)
             message = "Emitter z=$(emitter.z) is outside SplinePSF z range " *
                 "[$(psf.z_min), $(psf.z_max)]; returning zero photon counts"
             @warn message maxlog = 1

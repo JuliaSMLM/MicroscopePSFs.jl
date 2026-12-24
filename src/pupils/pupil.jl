@@ -89,9 +89,6 @@ _check_scalar_defocus(p::PupilFunction, z) = _check_defocus_sampling(
 _alias_free_halfwidth(p) = inv(2kpixelsize(p))
 _window_limits(pupil) = (h = _alias_free_halfwidth(pupil); ((-h, h), (-h, h)))
 
-# AD extensions unwrap coordinates only for window membership, keeping their precision.
-_primal(x::Real) = x
-
 @inline function _outside_field_window(x::Real, halfwidth::Real)
     p = _primal(x)
     return p <= -halfwidth || p >= halfwidth

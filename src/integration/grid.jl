@@ -40,7 +40,7 @@ end
 
 # From the first to the last pixel with a point inside the limits.
 function _lit_pixels(at, (lo, hi))
-    lit(i) = any(u -> lo <= u <= hi, view(at, :, i))
+    lit(i) = any(u -> !_outside(u, lo, hi), view(at, :, i))
     i = findfirst(lit, axes(at, 2))
     return isnothing(i) ? (1:0) : (i:findlast(lit, axes(at, 2)))
 end

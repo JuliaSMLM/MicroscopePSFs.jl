@@ -83,11 +83,12 @@ function get_pixel_indices(
     end
     
     # Upper bounds are edge indices; touching an edge does not overlap a pixel.
-    i_min = max(1, searchsortedlast(pixel_edges_x, x_min))
-    i_max = min(length(pixel_edges_x) - 1, searchsortedfirst(pixel_edges_x, x_max) - 1)
-    j_min = max(1, searchsortedlast(pixel_edges_y, y_min))
-    j_max = min(length(pixel_edges_y) - 1, searchsortedfirst(pixel_edges_y, y_max) - 1)
-    if x_min >= x_max || y_min >= y_max || i_min > i_max || j_min > j_max
+    i_min = max(1, searchsortedlast(pixel_edges_x, x_min; by=_primal))
+    i_max = min(length(pixel_edges_x) - 1, searchsortedfirst(pixel_edges_x, x_max; by=_primal) - 1)
+    j_min = max(1, searchsortedlast(pixel_edges_y, y_min; by=_primal))
+    j_max = min(length(pixel_edges_y) - 1, searchsortedfirst(pixel_edges_y, y_max; by=_primal) - 1)
+    if _primal(x_min) >= _primal(x_max) || _primal(y_min) >= _primal(y_max) ||
+            i_min > i_max || j_min > j_max
         return 1:0, 1:0
     end
 
@@ -164,7 +165,7 @@ _lowest_depth(nₐ::Real, n_medium::Real) = nₐ > n_medium ? 0.0 : -Inf
 
 # A picometer of allowance: a depth summed to zero may round to just below it.
 function _check_depth(z, lowest)
-    z < lowest - 1e-6 && throw(ArgumentError(
+    _primal(z) < lowest - 1e-6 && throw(ArgumentError(
         "Emitter z=$z μm is below $lowest μm, which is the coverslip of a VectorPSF whose NA " *
         "exceeds n_medium. Its waves past the critical angle grow without bound there, and " *
         "the image would hold more light than was emitted. z is the depth above the " *

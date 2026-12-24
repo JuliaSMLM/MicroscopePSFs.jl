@@ -9,6 +9,7 @@ using Test, MicroscopePSFs
     # Test code here
 end
 ```
+- Run the derivative checks with Enzyme and Zygote before a pull request: see `test/long/enzyme_and_zygote.jl`
 - Build docs: `julia --project=docs/ docs/make.jl`
 
 ## Style Guidelines

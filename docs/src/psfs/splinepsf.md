@@ -143,7 +143,8 @@ coordinates outside the sampled range return zero.
   from a table larger than the processor's cache, reading the table sets the speed; use no finer
   steps than the accuracy needs
 - **Interpolation Order**: Higher order provides more accuracy at slight computational cost
-- **Boundary Handling**: Returns 0 for positions outside the grid boundaries
+- **Boundary Handling**: Returns 0 for positions outside the grid boundaries.
+  The boundaries belong to the table: derivatives there are those from inside.
   Rendering an emitter with finite z outside a 3D spline's sampled z range warns
   once, names the range, and returns a zero image. This applies to cameras,
   explicit edges, and emitter batches.

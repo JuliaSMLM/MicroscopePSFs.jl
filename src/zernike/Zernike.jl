@@ -16,6 +16,7 @@ module Zernike
 
 using LinearAlgebra
 using SpecialFunctions  # For Bessel functions
+using ..MicroscopePSFs: _primal
 
 # Type exports
 export ZernikeCoefficients
