@@ -153,13 +153,52 @@ end
                 @test loaded(0.1, 0.2, coverslip - 0.05) == 0
             end
         end
+        @test SplinePSF(psf; lateral_range = 1.0).z_range ≈ -0.2:0.1:1.0    # two planes are enough
         # The light below the coverslip is no reason to warn.
         far = -4.5:0.15:4.5
-        @test_logs SplinePSF(VectorPSF(1.49, 0.6; grid_size = 32), far, far, -0.4:0.2:0.4)
+        @test_logs SplinePSF(VectorPSF(1.49, 0.6; grid_size = 32), far, far, -0.4:0.1:0.4)
         @test_throws r"below 0.0 μm, the coverslip" SplinePSF(psf, across, across, -0.4:0.1:-0.1)
         @test_throws r"below 0.2 μm" SplinePSF(plane(-0.2), across, across)
+        # The faster the light falls with depth, the more a plane below the coverslip holds. It must
+        # not pull off the table above, and the warning names a step that is fine enough.
+        for (lens, decay, limit) in (
+                (VectorPSF(1.49, 0.45; grid_size = 32), 1.9, 0.02),
+                (VectorPSF(1.49, 0.42; grid_size = 32), 2.0, 0.025),
+                (VectorPSF(1.4, 0.6; n_medium = 1.0, grid_size = 32), 2.1, 0.05),
+                (VectorPSF(1.7, 0.6; n_coverslip = 1.78, n_immersion = 1.78, grid_size = 32), 2.2, 0.03),
+            )
+            @test M._coverslip_decay(PlanePSF(lens; dz = 0.1)) / 10 ≈ decay atol = 0.05
+            shown = -0.5:0.1:0.5
+            off(table) = maximum((0.0, 0.03, 0.05, 0.1, 0.15, 0.25, 0.45)) do z
+                worst([table(x, y, z) for y in shown, x in shown],
+                    [lens(x, y, z) for y in shown, x in shown])
+            end
+            logs, table = Test.collect_test_logs(() -> SplinePSF(lens; lateral_range = 1.0))
+            @test off(table) < limit
+            advice = match(r"axial step of at most ([\d.]+) μm",
+                only(filter(log -> occursin("critical angle", log.message), logs)).message)
+            logs, table = Test.collect_test_logs(() -> SplinePSF(
+                lens; lateral_range = 1.0, axial_step = parse(Float64, advice[1])))
+            @test off(table) < 0.012
+            @test !any(log -> occursin("critical angle", log.message), logs)
+        end
         # NA and sample index that differ by rounding leave no wave past the critical angle.
         @test isfinite(VectorPSF(1.33f0, 0.6; n_medium = 1.33, grid_size = 16)(0.0, 0.0, -0.1))
+    end
+
+    @testset "A table of any real numbers, and one built by hand" begin
+        across = -1.0:0.1:1.0
+        for T in (Float32, Float64, Rational{Int})
+            samples = [rationalize(GaussianPSF(0.15)(x, y); tol = 1.0e-6) for y in across, x in across]
+            made = SplinePSF(T.(samples), across, across)
+            @test made(0.05, 0.1) ≈ GaussianPSF(0.15)(0.05, 0.1) rtol = 0.01
+            T <: AbstractFloat || continue
+            r = StepRangeLen{T}(made.x_range)
+            hand = SplinePSF(made.spline, r, r, nothing, T(-1), T(1), T(-1), T(1), T(0), T(0),
+                T.(samples), 3)
+            @test hand isa SplinePSF{T}
+            @test hand(0.05, 0.1) ≈ made(0.05, 0.1)
+        end
     end
 
     @testset "A table keeps negative samples" begin
@@ -333,8 +372,8 @@ end
         # Light a vector PSF loses with depth is not light the table drops.
         vector = VectorPSF(1.49, 0.6; grid_size = 24)
         far = -4.5:0.15:4.5
-        @test_logs SplinePSF(vector, far, far, 0.0:0.2:0.2)
-        @test_logs (:warn, r"8\d\.\d percent") SplinePSF(vector, narrow, narrow, 0.0:0.2:0.2)
+        @test_logs SplinePSF(vector, far, far, 0.0:0.1:0.2)
+        @test_logs (:warn, r"8\d\.\d percent") SplinePSF(vector, narrow, narrow, 0.0:0.1:0.2)
         # A 3D PSF tabulated in two dimensions is its plane at z = 0.
         @test SplinePSF(scalar, wide, wide)(0.1, 0.2) ≈ scalar(0.1, 0.2, 0.0) rtol = 1.0e-6
     end

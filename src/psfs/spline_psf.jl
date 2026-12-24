@@ -71,7 +71,7 @@ end
 # A measured stack in counts per pixel is off from density per μm² by its counts and by the
 # pixel area. The average over planes allows 4Pi fringes and light lost with depth.
 function _warn_stack_scale(stack, x_range, y_range)
-    light = sum(stack) * _step_area(x_range, y_range) / size(stack, 3)
+    light = sum(Float64, stack) * _step_area(x_range, y_range) / size(stack, 3)
     0.25 <= light <= 4 || @warn "The planes of this stack integrate to $(round(light; sigdigits=3)), " *
         "not 1, and images scale with it. Samples are density per μm²: divide each plane by " *
         "its sum and by the area of one sample"
@@ -118,8 +118,7 @@ function SplinePSF(psf_stack::AbstractArray{<:Real,3},
     return _table_3d(psf_stack, x_range, y_range, z_range, order)
 end
 
-# Emitters below `lowest` are outside the table, and its samples there only steady the spline:
-# a cubic spline is off by 1 to 2 percent of the peak within 1.5 samples of its first plane.
+# Emitters below `lowest` are outside the table; samples there only hold the spline steady.
 function _table_3d(psf_stack, x_range, y_range, z_range, order, lowest=-Inf)
     # Convert ranges to StepRangeLen{Float64} for consistent type
     x_range_f64 = convert(StepRangeLen{Float64}, x_range)
@@ -150,6 +149,21 @@ function _table_3d(psf_stack, x_range, y_range, z_range, order, lowest=-Inf)
         Float64(first(y_range_f64)), Float64(last(y_range_f64)),
         max(Float64(first(z_range_f64)), lowest), Float64(last(z_range_f64)),
         grid_copy, order)
+end
+
+# The first plane to sample when plane i is the first that is imaged. A cubic spline is off by 1 to 2
+# percent of the peak within 1.5 steps of its first plane, so the table starts two planes below the
+# coverslip. The light past the critical angle grows there, by exp(decay) per step, and more than
+# exp(2) would pull the spline off above the coverslip too: such a table starts at the coverslip.
+function _first_plane(psf, z_range, i, lowest)
+    rate = _coverslip_decay(psf)
+    decay = rate * abs(Float64(step(z_range)))
+    decay > 1.8 && z_range[i] - lowest < step(z_range) && @warn "The light past the critical " *
+        "angle falls by a factor of $(round(exp(decay); sigdigits=2)) per axial step of this " *
+        "table, and images just above the coverslip may be off by several percent. Use an " *
+        "axial step of at most $(floor(1.4 / rate; sigdigits=2)) μm"
+    below = z_range[i] > lowest + _DEPTH_ROUNDING ? i - 1 : i    # the coverslip may lie between two
+    return max(1, decay < 2 ? below - 2 : below)
 end
 
 # --- Core constructors for 2D PSFs ---
@@ -238,8 +252,8 @@ Create a 3D SplinePSF by sampling an existing PSF on a regular grid.
 - `SplinePSF`: A spline interpolation of the sampled PSF
 
 The table is zero outside its ranges, and below the coverslip for a `VectorPSF` whose NA exceeds
-`n_medium`. Start the z range of such a table a few steps below 0: the samples there make it accurate
-just above the coverslip. A plane that holds less than 90 percent of its light warns; widen `x_range`
+`n_medium`. Start the z range of such a table at least two steps below 0: two samples there are kept,
+and make it accurate just above the coverslip. A plane that holds less than 90 percent of its light warns; widen `x_range`
 and `y_range`.
 
 # Example
@@ -261,6 +275,8 @@ function SplinePSF(psf::AbstractPSF,
     isempty(imaged) && throw(ArgumentError("The z range ends at $(last(z_range)) μm, below " *
         "$lowest μm, the coverslip of a VectorPSF whose NA exceeds n_medium. z is the depth " *
         "above the coverslip"))
+    start = _first_plane(psf, z_range, first(imaged), lowest)
+    z_range, imaged = z_range[start:end], imaged .- (start - 1)
     psf_stack = _sample_psf_3d(psf, x_range, y_range, z_range)
     stack = view(psf_stack, :, :, imaged)
     _warn_dropped_light(psf, stack, x_range, y_range, z_range[imaged])

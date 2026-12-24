@@ -49,6 +49,7 @@ dipole_fields(p::PlanePSF, x::Real, y::Real, z::Real) =
 # What pixel integration asks of a PSF, read through the wrappers.
 _lateral_scale(p::PlanePSF) = _lateral_scale(p.psf)
 _lowest_depth(p::PlanePSF) = _lowest_depth(p.psf) - p.dz
+_coverslip_decay(p::PlanePSF) = _coverslip_decay(p.psf)
 _psf_dipole(p::PlanePSF) = _psf_dipole(p.psf)
 _plane_light(p::PlanePSF, z) = _plane_light(p.psf, z + p.dz)
 
@@ -93,6 +94,7 @@ end
 _n_components(p::AnalyzerPSF) = _n_components(p.psf)
 _lateral_scale(p::AnalyzerPSF) = _lateral_scale(p.psf)
 _lowest_depth(p::AnalyzerPSF) = _lowest_depth(p.psf)
+_coverslip_decay(p::AnalyzerPSF) = _coverslip_decay(p.psf)
 _psf_dipole(p::AnalyzerPSF) = _psf_dipole(p.psf)
 (p::AnalyzerPSF)(x::Real, y::Real, z::Real) =
     sum(abs2(E[p.component]) for E in dipole_fields(p.psf, x, y, z))

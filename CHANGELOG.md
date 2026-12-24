@@ -32,7 +32,8 @@ Comparisons are with 0.5.7, at NA 1.4 and wavelength 0.6 μm.
 Refused, where the image was not that of the inputs:
 
 - `VectorPSF` with NA above `n_medium` at depths below the coverslip (z < 0), where images held more light than was
-  emitted: move the focal plane with `z_stage`. A `SplinePSF` made from one is zero there, whatever its z range.
+  emitted: move the focal plane with `z_stage`. A `SplinePSF` made from one is zero there, whatever its z range,
+  and keeps at most two samples below the coverslip.
 - `ScalarPSF` with a pupil, and `VectorPSF` with a base pupil, made for another NA or wavelength. A pupil made for
   another index takes the index of the `ScalarPSF`, where its own set the defocus.
 - `ScalarPSF` and `VectorPSF` with a pupil and Zernike coefficients that give another pupil; the coefficients were
@@ -46,7 +47,8 @@ New warnings:
 
 - `ScalarPSF` and `VectorPSF` beyond the defocus their pupil grid resolves.
 - `SplinePSF`: a table that holds less than 90 percent of a plane's light, a stack that does not integrate to
-  about 1, and an emitter outside the depths it images.
+  about 1, an emitter outside the depths it images, and an axial step too long for the light past the critical
+  angle, which falls fastest for a high NA over a low `n_medium`.
 - `integrate_pixels` with a `DipoleEmitter3D` and a PSF that does not say which dipole it models, such as a `SplinePSF`.
 - A wavelength outside 0.1 to 10 μm or a Gaussian width outside 0.01 to 10 μm.
 - Positional `ScalarPSF` with a pupil whose energy is not 1: images hold that many times the photons. A pupil that

@@ -171,6 +171,12 @@ _lowest_depth(psf::VectorPSF) = _lowest_depth(psf.nₐ, psf.n_medium)
 _lowest_depth(nₐ::Real, n_medium::Real) =
     nₐ > n_medium && !_same_optics(nₐ, n_medium) ? 0.0 : -Inf
 
+# How fast the light at the edge of the aperture falls with the depth above that coverslip, per
+# micron, and 0 for a PSF that has none.
+_coverslip_decay(::AbstractPSF) = 0.0
+_coverslip_decay(psf::VectorPSF) = isfinite(_lowest_depth(psf)) ?
+    4π * sqrt(Float64(psf.nₐ)^2 - Float64(psf.n_medium)^2) / psf.λ : 0.0
+
 # A picometer of allowance: a depth summed to zero may round to just below it.
 const _DEPTH_ROUNDING = 1e-6
 function _check_depth(z, lowest)
