@@ -73,6 +73,18 @@ using ForwardDiff
     square = 0.0:0.1:0.8
     emitter(x, y, z) = Emitter3D(promote(x, y, z, 1.0)...)
 
+    @testset "A table built by hand around an extrapolation" begin
+        made = plane(3)
+        fields = map(f -> getfield(made, f), fieldnames(SplinePSF)[2:end])
+        spline = MicroscopePSFs.Interpolations.extrapolate(made.spline, 0.0)
+        psf = SplinePSF{Float64, typeof(spline)}(spline, fields...)
+        for at in ((0.11, -0.22), (0.6, 0.4), (-0.6, -0.35))
+            @test psf(at...) ≈ made(at...) rtol = 1.0e-13
+            @test ForwardDiff.gradient(v -> psf(v...), collect(at)) ≈
+                ForwardDiff.gradient(v -> made(v...), collect(at)) rtol = 1.0e-9
+        end
+    end
+
     @testset "Images at the ends of the depth range" begin
         wide = -0.6:0.05:0.6
         values = [source(x, y, z) for y in wide, x in wide, z in zs]
@@ -110,6 +122,9 @@ using ForwardDiff
         image(x) = integrate_pixels(psf, edges, edges, Emitter2D(promote(x, 1.0, 1.0)...); support = 0.5)
         for x in (0.75, 1.0), seed in (1.0, -1.0)
             @test ForwardDiff.value.(image(dual(x, seed))) ≈ image(x) rtol = 1.0e-14
+            none = MicroscopePSFs.get_pixel_indices(edges, edges, Emitter2D(x, 1.0, 1.0),
+                (0.55, dual(0.55, seed), 0.0, 1.0))
+            @test none == (1:0, 1:0)
         end
     end
 
