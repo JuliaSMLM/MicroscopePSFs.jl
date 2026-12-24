@@ -1,0 +1,54 @@
+# Derivatives by Enzyme and Zygote, against ForwardDiff. They have their own environment and take
+# about four minutes, so a lab computer runs them, not GitHub. From the folder of the package,
+# with the newest Julia and with 1.10, since Enzyme has failed on one and not on the other:
+#     julia --project=test/long -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate()'
+#     julia --project=test/long test/long/enzyme_and_zygote.jl
+using MicroscopePSFs, Test
+using ForwardDiff, Enzyme, Zygote
+
+@testset "Enzyme and Zygote" verbose = true begin
+    source(x, y, z) = 1 + 0.3sin(2x + 0.4) + 0.2cos(3y - 0.3) * (1 + x) + 0.4z + 0.3x * y * z
+    lateral, axial = -0.6:0.05:0.6, -0.5:0.1:0.7
+    table = SplinePSF([source(x, y, z) for y in lateral, x in lateral, z in axial],
+        lateral, lateral, axial)
+
+    @testset "Enzyme: images" begin
+        # Coordinates of one type, and Float32 optics, are what broke here before.
+        scalar = ScalarPSF(1.2f0, 0.6f0, 1.33f0; grid_size = 16)
+        edges, weights = 0.0:0.1:0.8, [sin(i + 2j) for i in 1:8, j in 1:8]
+        for (psf, depths) in ((table, (0.13, -0.5, 0.7)), (scalar, (0.13,))), z in depths
+            loss(u) = sum(weights .* integrate_pixels(
+                psf, edges, edges, Emitter3D(promote(0.41, 0.39, u, 1.0)...); threaded = false))
+            expected = ForwardDiff.derivative(loss, z)
+            forward = autodiff(set_runtime_activity(Forward), Const(loss), Duplicated(z, 1.0))
+            reverse = autodiff(set_runtime_activity(Reverse), Const(loss), Active, Active(z))
+            @test only(forward) ≈ expected rtol = 1.0e-6
+            @test reverse[1][1] ≈ expected rtol = 1.0e-6
+        end
+    end
+
+    @testset "Enzyme: an end that rounding looks up past the last sample" begin
+        along, across = range(-1.0; step = 0.03, length = 38), -0.2:0.1:0.2
+        psf = SplinePSF([(2 + sin(3x) + y) / 1.2 for y in across, x in along], along, across)
+        end_node = MicroscopePSFs.Interpolations.coordlookup(psf.x_range, psf.x_max)
+        @test end_node > length(along)
+        expected = ForwardDiff.derivative(x -> psf(x, 0.0), psf.x_max)
+        found = autodiff(set_runtime_activity(Reverse), Const(x -> psf(x, 0.0)), Active,
+            Active(psf.x_max))
+        @test !iszero(expected)
+        @test found[1][1] ≈ expected rtol = 1.0e-10
+    end
+
+    @testset "Zygote: single points" begin
+        # Zygote needs the rule that Interpolations has for the call of a table.
+        for at in ((0.11, -0.22, 0.13), (0.6, -0.6, 0.7))
+            expected = ForwardDiff.gradient(v -> table(v...), collect(at))
+            @test collect(Zygote.gradient(table, at...)) ≈ expected rtol = 1.0e-10
+        end
+        airy = AiryPSF(1.4, 0.6)
+        for at in ((0.0, 0.0), (0.01, 0.02), (0.1, 0.2))
+            expected = ForwardDiff.gradient(v -> airy(v...), collect(at))
+            @test collect(Zygote.gradient(airy, at...)) ≈ expected atol = 1.0e-10
+        end
+    end
+end
