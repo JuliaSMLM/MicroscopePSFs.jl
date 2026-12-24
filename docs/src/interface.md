@@ -185,11 +185,14 @@ The interface is designed to be both flexible and performant. For high-performan
 
 ### Automatic Differentiation Compatibility
 
-When using MicroscopePSFs.jl with automatic differentiation (AD) frameworks like Zygote or ForwardDiff:
+When using MicroscopePSFs.jl with automatic differentiation (AD) frameworks like ForwardDiff or Enzyme:
 
 ```julia
 # Disable threading for AD compatibility
 pixels = integrate_pixels(psf, camera, emitter, threaded=false)
 ```
+
+Zygote differentiates single points, `psf(x, y, z)`, of a Gaussian, Airy, scalar or spline PSF, but no
+images, which are filled in place.
 
 Most AD frameworks do not support multithreading, so this parameter allows you to disable it when needed while maintaining threading performance in standard use cases.

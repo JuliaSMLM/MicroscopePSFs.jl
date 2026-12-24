@@ -26,7 +26,8 @@ using HDF5
 using Interpolations
 using Dates 
 
-# First include the Zernike module
+# First include the Zernike module, and the comparisons it shares
+include("primal.jl")
 include("zernike/Zernike.jl")
 
 # Use everything from Zernike within MicroscopePSFs

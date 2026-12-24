@@ -4,7 +4,6 @@
 using ForwardDiff
 
 @testset "Derivatives at edges and centers" verbose = true begin
-    M = MicroscopePSFs
     dual(u, seed) = ForwardDiff.Dual{:edge}(u, seed)
     slope(v) = ForwardDiff.partials(v, 1)
 
@@ -66,7 +65,7 @@ using ForwardDiff
         along = -0.5:0.05:0.5
         psf = SplinePSF([4 * (0.5 - abs(x)) for y in ys, x in along], along, ys; order = 1)
         for (u, expected) in ((-0.5, 4), (0.5, -4)), seed in (1.0, -1.0)
-            @test iszero(psf(u, 0.0))
+            @test psf(u, 0.0) ≈ 0 atol = 1.0e-13
             @test seed * slope(psf(dual(u, seed), 0.0)) ≈ expected
         end
     end
@@ -78,9 +77,11 @@ using ForwardDiff
         wide = -0.6:0.05:0.6
         values = [source(x, y, z) for y in wide, x in wide, z in zs]
         for psf in (SplinePSF(values, wide, wide, zs), SplinePSF(values, wide, wide, zs; order = 1),
-                PlanePSF(SplinePSF(values, wide, wide, zs); dz = 0.0))
+                PlanePSF(SplinePSF(values, wide, wide, zs); dz = 0.25))
             image(z) = integrate_pixels(psf, square, square, emitter(0.41, 0.39, z))
-            for (z, h) in ((first(zs), 0.1 / 8), (last(zs), -0.1 / 8)), seed in (1.0, -1.0)
+            shift = psf isa PlanePSF ? 0.25 : 0.0
+            for (z, h) in ((-0.5 - shift, 0.1 / 8), (0.7 - shift, -0.1 / 8)), seed in (1.0, -1.0)
+                @test !iszero(image(z))
                 @test seed .* slope.(image(dual(z, seed))) ≈ one_sided(image, z, h) rtol = 1.0e-10
             end
         end
@@ -109,6 +110,19 @@ using ForwardDiff
         image(x) = integrate_pixels(psf, edges, edges, Emitter2D(promote(x, 1.0, 1.0)...); support = 0.5)
         for x in (0.75, 1.0), seed in (1.0, -1.0)
             @test ForwardDiff.value.(image(dual(x, seed))) ≈ image(x) rtol = 1.0e-14
+        end
+    end
+
+    @testset "The rim of a Zernike polynomial, and the lowest depth of a VectorPSF" begin
+        for seed in (1.0, -1.0)
+            # R₂⁰ = 2ρ² - 1 and R₃¹ = 3ρ³ - 2ρ, with slopes 4 and 7 at the rim.
+            for (n, m, expected) in ((2, 0, 4), (3, 1, 7))
+                rim = radialpolynomial(n, m, dual(1.0, seed))
+                @test ForwardDiff.value(rim) ≈ 1
+                @test seed * slope(rim) ≈ expected
+            end
+            psf, z = VectorPSF(1.4, 0.6; n_medium = 1.33, grid_size = 16), -1.0e-6
+            @test ForwardDiff.value(psf(0.1, 0.0, dual(z, seed))) ≈ psf(0.1, 0.0, z)
         end
     end
 

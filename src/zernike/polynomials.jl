@@ -24,7 +24,7 @@ function radialpolynomial(n::Integer, m::Integer, ρ::Real)
     mod(n - m, 2) == 0 || throw(ArgumentError("n - m must be even"))
     
     # Early return for points outside unit circle
-    ρ > 1 && return zero(ρ)
+    _primal(ρ) > 1 && return zero(ρ)
     
     # Jacobi recurrence avoids factorial overflow and cancellation in power sums.
     r = float(ρ)
