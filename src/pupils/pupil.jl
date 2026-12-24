@@ -89,8 +89,13 @@ _check_scalar_defocus(p::PupilFunction, z) = _check_defocus_sampling(
 _alias_free_halfwidth(p) = inv(2kpixelsize(p))
 _window_limits(pupil) = (h = _alias_free_halfwidth(pupil); ((-h, h), (-h, h)))
 
-# AD extensions unwrap coordinates only for window membership, keeping their precision.
+# The plain value of a coordinate, for comparisons only. ForwardDiff orders two equal numbers by
+# their derivatives, so a coordinate exactly on an edge would be inside or outside by the sign
+# of its derivative. AD extensions add methods that unwrap their numbers.
 _primal(x::Real) = x
+
+# Whether a coordinate lies outside a range that includes both its ends.
+_outside(u::Real, lo::Real, hi::Real) = (p = _primal(u); p < lo || p > hi)
 
 @inline function _outside_field_window(x::Real, halfwidth::Real)
     p = _primal(x)

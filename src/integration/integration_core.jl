@@ -83,10 +83,10 @@ function get_pixel_indices(
     end
     
     # Upper bounds are edge indices; touching an edge does not overlap a pixel.
-    i_min = max(1, searchsortedlast(pixel_edges_x, x_min))
-    i_max = min(length(pixel_edges_x) - 1, searchsortedfirst(pixel_edges_x, x_max) - 1)
-    j_min = max(1, searchsortedlast(pixel_edges_y, y_min))
-    j_max = min(length(pixel_edges_y) - 1, searchsortedfirst(pixel_edges_y, y_max) - 1)
+    i_min = max(1, searchsortedlast(pixel_edges_x, x_min; by=_primal))
+    i_max = min(length(pixel_edges_x) - 1, searchsortedfirst(pixel_edges_x, x_max; by=_primal) - 1)
+    j_min = max(1, searchsortedlast(pixel_edges_y, y_min; by=_primal))
+    j_max = min(length(pixel_edges_y) - 1, searchsortedfirst(pixel_edges_y, y_max; by=_primal) - 1)
     if x_min >= x_max || y_min >= y_max || i_min > i_max || j_min > j_max
         return 1:0, 1:0
     end

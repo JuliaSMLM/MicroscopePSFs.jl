@@ -351,6 +351,54 @@ function _axial_samples(half, step, lowest)
     return range(-half, half; step)
 end
 
+# --- Reading a table ---
+
+# A table made by the constructors above: one kind of B-spline along every axis.
+const _BSplineTable{N} = ScaledInterpolation{
+    <:Any,N,<:Interpolations.BSplineInterpolation{<:Any,N,<:Any,<:BSpline}}
+
+# The coefficients that coordinate u touches along axis d, with their weights. The cell of the
+# table is chosen by the plain value of u, kept on the table when rounding puts it just past the
+# end; the offset within the cell carries the derivatives of u.
+@inline function _axis_weights(spline::_BSplineTable, d, u)
+    nodes, degree = axes(spline, d), Interpolations.degree(Interpolations.itpflag(spline))
+    t = Interpolations.coordlookup(spline.ranges[d], u)
+    at = clamp(_primal(t), first(nodes), last(nodes))
+    cell, offset = Interpolations.positions(degree, nodes, at)
+    return Interpolations.WeightedIndex(
+        cell, Interpolations.value_weights(degree, offset + (t - at)))
+end
+
+const _touched, _weights = Interpolations.indextuple, Interpolations.weights
+_weight_type(index) = eltype(_weights(index))
+
+# The table at one point, whose coordinates must be finite.
+@inline _table_value(spline::_BSplineTable{3}, y::Real, x::Real, z::Real) = _sum_touched(
+    Interpolations.coefficients(spline), _axis_weights(spline, 1, y),
+    _axis_weights(spline, 2, x), _axis_weights(spline, 3, z))
+@inline _table_value(spline::_BSplineTable{2}, y::Real, x::Real) = _sum_touched(
+    Interpolations.coefficients(spline), _axis_weights(spline, 1, y),
+    _axis_weights(spline, 2, x), Interpolations.WeightedIndex(1, (true,)))
+_table_value(spline, u::Vararg{Real}) = spline(u...)
+
+# In the order Interpolations sums them, the first axis outermost.
+@inline function _sum_touched(coefs, at_y, at_x, at_z)
+    T = promote_type(eltype(coefs), _weight_type(at_y), _weight_type(at_x), _weight_type(at_z))
+    total = zero(T)
+    @inbounds for (l, u) in zip(_touched(at_y), _weights(at_y))
+        row = zero(T)
+        for (k, v) in zip(_touched(at_x), _weights(at_x))
+            depth = zero(T)
+            for (m, w) in zip(_touched(at_z), _weights(at_z))
+                depth += w * coefs[l, k, m]
+            end
+            row += v * depth
+        end
+        total += u * row
+    end
+    return total
+end
+
 # --- Define evaluation for 3D PSF ---
 
 """
@@ -385,19 +433,17 @@ function (psf::SplinePSF)(x::Real, y::Real, z::Real)
     isfinite(x) && isfinite(y) && isfinite(z) || return NaN
 
     # Check bounds using cached Float64 values (avoids type-instability from first/last on ranges)
-    if x < psf.x_min || x > psf.x_max ||
-       y < psf.y_min || y > psf.y_max ||
-       z < psf.z_min || z > psf.z_max
+    if _outside(x, psf.x_min, psf.x_max) || _outside(y, psf.y_min, psf.y_max) ||
+       _outside(z, psf.z_min, psf.z_max)
         return zero(Float64)
     end
 
-    # Evaluate using the scaled interpolant.
-    # Note the order: since our data is (y, x, z), we call it as (y, x, z).
-    return _nonnegative(psf.spline(y, x, z))
+    # Note the order: our data is (y, x, z).
+    return _nonnegative(_table_value(psf.spline, y, x, z))
 end
 
 # Cubic interpolation can dip below zero between samples; an intensity cannot. NaN stays NaN.
-_nonnegative(v::Real) = max(v, zero(v))
+_nonnegative(v::Real) = ifelse(_primal(v) < 0, zero(v), v)
 
 # --- Define evaluation for 2D PSF ---
 
@@ -428,18 +474,17 @@ intensity = spline_psf(0.1, 0.2)
 function (psf::SplinePSF)(x::Real, y::Real)
     isfinite(x) && isfinite(y) || return NaN
     # Check bounds using cached Float64 values
-    if x < psf.x_min || x > psf.x_max ||
-       y < psf.y_min || y > psf.y_max
+    if _outside(x, psf.x_min, psf.x_max) || _outside(y, psf.y_min, psf.y_max)
         return zero(Float64)
     end
 
     # For 2D PSFs
     if psf.z_range === nothing
-        return _nonnegative(psf.spline(y, x))
+        return _nonnegative(_table_value(psf.spline, y, x))
     else
         # For 3D PSFs, check if z=0 is in range
         if psf.z_min <= 0.0 && psf.z_max >= 0.0
-            return _nonnegative(psf.spline(y, x, 0.0))
+            return _nonnegative(_table_value(psf.spline, y, x, 0.0))
         else
             return zero(Float64)
         end
@@ -447,10 +492,6 @@ function (psf::SplinePSF)(x::Real, y::Real)
 end
 
 # --- Evaluation on a grid of points ---
-
-# A table made by the constructors above: one kind of B-spline along every axis.
-const _BSplineTable{N} = ScaledInterpolation{
-    <:Any,N,<:Interpolations.BSplineInterpolation{<:Any,N,<:Any,<:BSpline}}
 
 _separates(::SplinePSF{<:Any,<:_BSplineTable{2}}) = true
 _separates(::SplinePSF{<:Any,<:_BSplineTable{3}}) = true
@@ -476,42 +517,29 @@ struct _SplineGrid{T,L,V,X,Y,Z,C}
 end
 Base.eltype(::_SplineGrid{T}) where {T} = T
 
-# Coefficients a coordinate touches along axis d and their weights, as Interpolations takes
-# them when it evaluates one point.
-function _axis_weights(spline, d, coordinates)
-    nodes, flag, range = axes(spline, d), Interpolations.itpflag(spline), spline.ranges[d]
-    return map(coordinates) do u
-        t = clamp(Interpolations.coordlookup(range, u), first(nodes), last(nodes))
-        only(Interpolations.weightedindexes(
-            (Interpolations.value_weights,), (flag,), (nodes,), (t,)))
-    end
-end
-
 function _separable_grid(::typeof(_intensity), psf::SplinePSF, xs, ys, z::Vararg{Real})
     spline = psf.spline
     # A 3D table asked for a point without z gives its plane at z = 0.
     depth = ndims(spline) == 3 && isempty(z) ? (0.0,) : z
-    dark = any(z -> z < psf.z_min || z > psf.z_max, depth)
+    dark = any(z -> _outside(z, psf.z_min, psf.z_max), depth)
     return _spline_grid(Interpolations.coefficients(spline),
-        _axis_weights(spline, 2, xs), _axis_weights(spline, 1, ys),
-        isempty(depth) ? nothing : only(_axis_weights(spline, 3, depth)),
-        [dark || x < psf.x_min || x > psf.x_max for x in xs],
-        [j for (j, y) in enumerate(ys) if y < psf.y_min || y > psf.y_max])
+        map(x -> _axis_weights(spline, 2, x), xs), map(y -> _axis_weights(spline, 1, y), ys),
+        isempty(depth) ? nothing : _axis_weights(spline, 3, only(depth)),
+        [dark || _outside(x, psf.x_min, psf.x_max) for x in xs],
+        [j for (j, y) in enumerate(ys) if _outside(y, psf.y_min, psf.y_max)])
 end
 
 function _spline_grid(coefs, x::Vector{<:Interpolations.WeightedAdjIndex{L}}, y, z,
         dark_x, dark_y) where {L}
     rows = minimum(w -> first(_touched(w)), y):maximum(w -> last(_touched(w)), y)
-    V = promote_type(eltype(coefs), _weight_type(y), isnothing(z) ? Bool : _weight_type((z,)))
-    T = promote_type(V, _weight_type(x))
+    V = promote_type(eltype(coefs), _weight_type(first(y)), isnothing(z) ? Bool : _weight_type(z))
+    T = promote_type(V, _weight_type(first(x)))
     strips = ntuple(_ -> Vector{V}(undef, length(y)), Val(L))
     return _SplineGrid{T,L,V,eltype(x),eltype(y),typeof(z),typeof(coefs)}(
         coefs, x, y, z, rows, dark_x, dark_y, Vector{V}(undef, length(rows)), strips,
         fill(first(axes(coefs, 2)) - 1, L), Vector{T}(undef, length(y)))
 end
 
-const _touched, _weights = Interpolations.indextuple, Interpolations.weights
-_weight_type(indexes) = eltype(_weights(first(indexes)))
 
 function _column(grid::_SplineGrid{T,L}, i) where {T,L}
     grid.dark_x[i] && return fill!(grid.values, zero(T))
@@ -610,7 +638,7 @@ function integrate_pixels!(
         threaded::Bool = true
     ) where {T <: Real}
     if supports_3d(psf) && has_z_coordinate(emitter)
-        if isfinite(emitter.z) && (emitter.z < psf.z_min || emitter.z > psf.z_max)
+        if isfinite(emitter.z) && _outside(emitter.z, psf.z_min, psf.z_max)
             message = "Emitter z=$(emitter.z) is outside SplinePSF z range " *
                 "[$(psf.z_min), $(psf.z_max)]; returning zero photon counts"
             @warn message maxlog = 1

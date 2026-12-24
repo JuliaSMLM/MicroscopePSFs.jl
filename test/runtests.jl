@@ -61,6 +61,7 @@ using HDF5
     # After the multi-channel tests: once Julia 1.10 has compiled an AnalyzerPSF over a
     # FourPiPSF, it no longer infers the field type of a FourPiPSF, which they check.
     include("psf_grid_tests.jl")
+    include("edge_derivative_tests.jl")
 
     @testset "Release regressions" begin
         include("release_regression_tests.jl")
