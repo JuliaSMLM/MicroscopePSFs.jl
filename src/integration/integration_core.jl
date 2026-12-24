@@ -173,13 +173,21 @@ function _check_depth(z, lowest)
     return nothing
 end
 
-# Orientation of the fixed dipole a PSF models, or nothing.
-_psf_dipole(::AbstractPSF) = nothing
+# Orientation of the fixed dipole a PSF models, nothing for a rotating dipole, and missing for a
+# PSF that does not say: a scalar model, a table, or a type defined outside the package.
+_psf_dipole(::AbstractPSF) = missing
 _check_dipole(::AbstractPSF, ::AbstractEmitter) = nothing
 function _check_dipole(psf::AbstractPSF, emitter::DipoleEmitter3D)
     model, own = _psf_dipole(psf), emitter.dipole
+    if ismissing(model)
+        @warn "This PSF does not say which dipole it models, so the orientation of a " *
+            "DipoleEmitter3D is not used. The image is right if the PSF was made for that " *
+            "orientation, as a SplinePSF of a fixed dipole is; otherwise use " *
+            "VectorPSF(nₐ, λ, emitter.dipole; ...)" maxlog = 1
+        return nothing
+    end
     isnothing(model) && throw(ArgumentError(
-        "This PSF does not model a fixed dipole, so it cannot image the orientation of a " *
+        "This PSF models a rotating dipole, so it cannot image the orientation of a " *
         "DipoleEmitter3D; use VectorPSF(nₐ, λ, emitter.dipole; ...), or an Emitter3D"))
     a, b = float.([model.px, model.py, model.pz]), float.([own.px, own.py, own.pz])
     # The two ends of a dipole are the same dipole.

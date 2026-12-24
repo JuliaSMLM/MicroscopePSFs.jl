@@ -16,11 +16,11 @@ Create a scalar 3D PSF with the specified optical parameters.
 
 The numerical aperture must satisfy `nₐ <= n`, including positional construction
 with a supplied pupil. The positional `ScalarPSF(nₐ, λ, n, pupil)` stores the pupil as given
-and refuses one whose energy is not 1.
+and warns when its energy is not 1: images hold that many times the photons.
 
 # Keyword Arguments
-- `pupil`: Optional pre-created PupilFunction for the same `nₐ`, `λ` and `n`; a normalized copy is stored, and the given
-  pupil is not changed
+- `pupil`: Optional pre-created PupilFunction for the same `nₐ` and `λ`; a normalized copy with
+  the index `n` is stored, and the given pupil is not changed
 - `pupil_data`: Optional complex matrix to initialize the pupil function
 - `zernike_coeffs`: Optional ZernikeCoefficients for aberrations
 - `grid_size`: Generated pupil grid size (default: 128); a supplied `pupil` or
@@ -38,7 +38,8 @@ Evaluate intensity with `psf(x, y, z)`, the squared magnitude of the complex
 field at coordinates in microns relative to the emitter.
 
 # Notes
-- At most one of `pupil`, `pupil_data`, and `zernike_coeffs` may be given
+- `pupil`, `pupil_data`, and `zernike_coeffs` each give the whole pupil: supply one. More are
+  accepted when they give the same pupil, such as a pupil and the coefficients it was made from
 - If none are provided, creates an unaberrated pupil
 - The constructed PSF stores Zernike coefficients converted to its element type
 - Evaluation returns Float32 for a `ScalarPSF{Float32}` with Float32 x, y, and z.
@@ -72,9 +73,6 @@ function ScalarPSF(
                                   "This is a physical constraint since NA = n·sin(θ). " *
                                   "Consider using VectorPSF for proper handling of index mismatch."))
     
-    count(!isnothing, (pupil, pupil_data, zernike_coeffs)) <= 1 || throw(ArgumentError(
-        "pupil, pupil_data and zernike_coeffs each give the whole pupil; supply one of them"))
-
     T = nₐ isa Float32 && λ isa Float32 && n isa Float32 ? Float32 : Float64
     pupil_func = if !isnothing(pupil)
         copy(pupil)    # normalized below; the caller's pupil is left as given
@@ -86,10 +84,18 @@ function ScalarPSF(
         PupilFunction(nₐ, λ, n, zernike_coeffs_out; grid_size = Int(grid_size))
     end
 
+    if count(!isnothing, (pupil, pupil_data, zernike_coeffs)) > 1
+        agrees(other) = _same_pupil(pupil_func, other)
+        (isnothing(pupil_data) || agrees(PupilFunction(nₐ, λ, n, pupil_data))) &&
+            (isnothing(zernike_coeffs) || agrees(PupilFunction(
+                nₐ, λ, n, zernike_coeffs; grid_size = size(pupil_func.field, 1)))) ||
+            throw(ArgumentError("pupil, pupil_data and zernike_coeffs each give the whole " *
+                "pupil, and these differ; supply one of them"))
+    end
+
     normalize!(pupil_func)
-    stored_coeffs = !isnothing(zernike_coeffs) ? zernike_coeffs : nothing
-    
-    return ScalarPSF(nₐ, λ, n, pupil_func, stored_coeffs)
+
+    return ScalarPSF(nₐ, λ, n, pupil_func, zernike_coeffs)
 end
 
 """

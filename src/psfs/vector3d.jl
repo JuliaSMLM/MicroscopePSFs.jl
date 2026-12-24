@@ -31,8 +31,8 @@ for the measurement points and fixed-dipole results.
 # Keyword Arguments
 - `base_pupil`: Optional base aberration pupil function, made for the same NA and wavelength;
   its refractive index is not used
-- `base_zernike`: Optional Zernike coefficients for base aberration; not together with
-  `base_pupil`
+- `base_zernike`: Optional Zernike coefficients for base aberration; together with
+  `base_pupil` only when that pupil was made from them
 - `n_medium`: Sample medium refractive index (default: 1.33)
 - `n_coverslip`: Cover slip refractive index (default: 1.52)
 - `n_immersion`: Immersion medium refractive index (default: 1.52)
@@ -140,8 +140,8 @@ for the measurement points and fixed-dipole results.
 # Keyword Arguments
 - `base_pupil`: Optional base aberration pupil function, made for the same NA and wavelength;
   its refractive index is not used
-- `base_zernike`: Optional Zernike coefficients for base aberration; not together with
-  `base_pupil`
+- `base_zernike`: Optional Zernike coefficients for base aberration; together with
+  `base_pupil` only when that pupil was made from them
 - `n_medium`: Sample medium refractive index (default: 1.33)
 - `n_coverslip`: Cover slip refractive index (default: 1.52)
 - `n_immersion`: Immersion medium refractive index (default: 1.52)
@@ -235,15 +235,17 @@ end
 # made for. Its index is not used: the three media come from the PSF.
 function _check_base_aberration(nₐ, λ, base_pupil, base_zernike)
     isnothing(base_pupil) && return nothing
-    isnothing(base_zernike) || throw(ArgumentError(
-        "base_pupil and base_zernike both give the aberration; supply one of them"))
     _same_optics(base_pupil.nₐ, nₐ) && _same_optics(base_pupil.λ, λ) || throw(ArgumentError(
         "base_pupil was made for NA=$(base_pupil.nₐ), λ=$(base_pupil.λ), not for the " *
         "NA=$nₐ, λ=$λ given; build it for these optics"))
+    isnothing(base_zernike) || _same_pupil(base_pupil, PupilFunction(
+        nₐ, λ, base_pupil.n, base_zernike; grid_size = size(base_pupil.field, 1))) ||
+        throw(ArgumentError("base_pupil and base_zernike both give the aberration, and these " *
+            "differ; supply one of them"))
     return nothing
 end
 
-_psf_dipole(psf::VectorPSF) = length(psf.vector_pupils) == 1 ? psf.dipole : nothing
+_psf_dipole(psf::VectorPSF) = length(psf.vector_pupils) == 1 ? psf.dipole : nothing    # rotating
 
 """
     _calculate_field_amplitude(

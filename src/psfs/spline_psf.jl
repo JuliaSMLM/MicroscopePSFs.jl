@@ -304,9 +304,8 @@ Create a SplinePSF with automatically calculated sampling ranges.
 - `psf`: Source PSF to sample
 - `lateral_range`: Half-width of lateral (xy) sampling range in microns
 - `axial_range`: Half-width of axial (z) sampling range in microns (default: 1.0). A `VectorPSF`
-  whose NA exceeds `n_medium` has no image below the coverslip: by default its table runs from
-  z = 0 to 1, and an `axial_range` given here is refused. Give a z range from 0 up instead,
-  `SplinePSF(psf, x_range, y_range, z_range)`
+  whose NA exceeds `n_medium` has no image below the coverslip: its table runs from z = 0 up to
+  this range, and an `axial_range` given here warns that emitters below it come out dark
 - `lateral_step`: Step size in microns for lateral (xy) sampling (default: 0.05µm = 50nm)
 - `axial_step`: Step size in microns for axial (z) sampling (default: 0.1µm = 100nm)
 - `order`: Interpolation order (default: 3 for cubic)
@@ -340,15 +339,18 @@ function SplinePSF(psf::AbstractPSF;
     end
 end
 
-# A range the caller asks for is sampled whole or refused: a table cut at the coverslip would
-# be zero below it, and emitters there would come out dark.
-_axial_samples(::Nothing, step, lowest) = range(max(-1.0, lowest), max(1.0, lowest + 1); step)
-function _axial_samples(half, step, lowest)
-    -half >= lowest - 1e-6 || throw(ArgumentError(
+# Depths from -half to half, without those below the coverslip, where the PSF has no image. The
+# samples then start at the coverslip and reach half, so every depth above it is in the table.
+function _axial_samples(asked, step, lowest)
+    half = something(asked, max(1.0, lowest + 1))
+    -half >= lowest - 1e-6 && return range(-half, half; step)
+    half > lowest || throw(ArgumentError(
         "axial_range=$half asks for z from $(-half) to $half μm, and this PSF has no image " *
-        "below $lowest μm, the coverslip of a VectorPSF whose NA exceeds n_medium. Keep the " *
-        "emitters above it and give the range: SplinePSF(psf, x_range, y_range, $lowest:$step:$half)"))
-    return range(-half, half; step)
+        "below $lowest μm, the coverslip of a VectorPSF whose NA exceeds n_medium"))
+    isnothing(asked) || @warn "The table runs from z = $lowest to $half μm, not from $(-half): " *
+        "a VectorPSF whose NA exceeds n_medium has no image below the coverslip, and " *
+        "emitters there come out dark"
+    return range(lowest; step, length = 1 + ceil(Int, (half - lowest) / step - 1e-6))
 end
 
 # Interpolations clamps a coordinate on an end of the table, by the sign of its derivative for a

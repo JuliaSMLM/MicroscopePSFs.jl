@@ -1,4 +1,11 @@
 # How images are formed from the optics, and inputs that used to be taken without a word.
+
+# A PSF type of the user's own, which the package knows nothing about.
+struct OwnDipolePSF <: MicroscopePSFs.Abstract3DPSF{Float64}
+    psf::VectorPSF{Float64}
+end
+(p::OwnDipolePSF)(x::Real, y::Real, z::Real) = p.psf(x, y, z)
+
 @testset "Image formation" begin
     M = MicroscopePSFs
     # Average over n × n equally spaced points; its error falls as 1/n², so n = 120 leaves
@@ -100,26 +107,40 @@
         @test isfinite(matched(0.0, 0.0, -0.5))
     end
 
-    @testset "An asked depth range is tabulated whole or refused" begin
+    @testset "A table reaches every depth its PSF has" begin
         psf = VectorPSF(1.4, 0.6; grid_size = 16)
         matched = VectorPSF(1.4, 0.6; n_medium = 1.518, n_coverslip = 1.518,
             n_immersion = 1.518, grid_size = 16)
         coarse = (lateral_range = 1.0, lateral_step = 0.5, axial_step = 0.2)
+        cut = r"runs from z = -?0.\d to 0.\d μm, not from"
+        # A range that reaches below the coverslip starts at it, and still reaches its upper end.
+        for (table_of, half, samples) in (
+                (psf, 0.8, 0.0:0.2:0.8), (psf, 0.5, 0.0:0.2:0.6), (psf, 0.1, 0.0:0.2:0.2),
+                (PlanePSF(psf; dz = 0.2), 0.4, -0.2:0.2:0.4),
+            )
+            table = @test_logs (:warn, cut) match_mode = :any SplinePSF(
+                table_of; coarse..., axial_range = half
+            )
+            @test table.z_range ≈ samples
+            @test table(0.1, 0.2, half) ≈ SplinePSF(
+                table_of, -1.0:0.5:1.0, -1.0:0.5:1.0, samples
+            )(0.1, 0.2, half)
+        end
         Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
-            # A table cut at the coverslip would image emitters below it as dark.
-            @test_throws r"axial_range=0.8 .*from -0.8 to 0.8.*0.0:0.2:0.8" SplinePSF(
-                psf; coarse..., axial_range = 0.8
+            @test_throws r"no image below 0.4 μm" SplinePSF(
+                PlanePSF(psf; dz = -0.4); coarse..., axial_range = 0.4
             )
-            @test_throws r"axial_range" SplinePSF(
-                PlanePSF(psf; dz = 0.2); coarse..., axial_range = 0.4
+        end
+        # Nothing is cut here, so nothing is said about it.
+        for (table_of, asked, samples) in (
+                (PlanePSF(psf; dz = 0.4), (axial_range = 0.4,), -0.4:0.2:0.4),
+                (matched, (axial_range = 0.8,), -0.8:0.2:0.8),
+                (psf, (), 0.0:0.2:1.0), (PlanePSF(psf; dz = 0.2), (), -0.2:0.2:1.0),
+                (PlanePSF(psf; dz = -1.5), (), 1.5:0.2:2.5), (matched, (), -1.0:0.2:1.0),
             )
-            @test SplinePSF(PlanePSF(psf; dz = 0.4); coarse..., axial_range = 0.4).z_range ==
-                -0.4:0.2:0.4
-            @test SplinePSF(matched; coarse..., axial_range = 0.8).z_range == -0.8:0.2:0.8
-            # Asked for no range, the table runs from the lowest depth there is.
-            @test SplinePSF(psf; coarse...).z_range == 0.0:0.2:1.0
-            @test SplinePSF(PlanePSF(psf; dz = 0.2); coarse...).z_range ≈ -0.2:0.2:1.0
-            @test SplinePSF(matched; coarse...).z_range == -1.0:0.2:1.0
+            logs, table = Test.collect_test_logs(() -> SplinePSF(table_of; coarse..., asked...))
+            @test !any(log -> occursin("runs from", log.message), logs)
+            @test table.z_range ≈ samples
         end
     end
 
@@ -146,12 +167,18 @@
 
     @testset "A pupil belongs to its optics" begin
         make(NA, λ, n) = PupilFunction(NA, λ, n, ZernikeCoefficients(1); grid_size = 16)
-        for other in (make(1.0, 0.6, 1.518), make(1.4, 0.5, 1.518), make(1.4, 0.6, 1.45))
+        for other in (make(1.0, 0.6, 1.518), make(1.4, 0.5, 1.518))
             @test_throws r"pupil was made for" ScalarPSF(1.4, 0.6, 1.518; pupil = other)
             @test_throws r"pupil was made for" ScalarPSF(
                 1.4, 0.6, 1.518, M.normalize!(copy(other))
             )
         end
+        # The index sets the defocus alone, and is the PSF's.
+        same, other = M.normalize!(make(1.4, 0.6, 1.518)), M.normalize!(make(1.4, 0.6, 1.45))
+        for psf in (ScalarPSF(1.4, 0.6, 1.518; pupil = other), ScalarPSF(1.4, 0.6, 1.518, other))
+            @test psf(0.1, 0.2, 0.7) ≈ ScalarPSF(1.4, 0.6, 1.518, same)(0.1, 0.2, 0.7)
+        end
+        @test other.n == 1.45
         for dipole in ((), (DipoleVector(1.0, 0.0, 0.0),))
             for other in (make(1.0, 0.6, 1.33), make(1.4, 0.5, 1.33))
                 @test_throws r"base_pupil was made for" VectorPSF(
@@ -181,47 +208,70 @@
                 psf, camera, emitter(x_dipole)
             )
         end
+        @test_throws r"models a rotating dipole" integrate_pixels(
+            VectorPSF(1.4, 0.6; grid_size = 16), camera, emitter(z_dipole)
+        )
+        # A PSF that does not say which dipole it models may be right: a table of this one is.
         for psf in (
-                VectorPSF(1.4, 0.6; grid_size = 16), ScalarPSF(1.4, 0.6, 1.518; grid_size = 16),
-                GaussianPSF(0.13), AiryPSF(1.4, 0.6),
-                SplinePSF(fixed, -2.0:0.5:2.0, -2.0:0.5:2.0, 0.0:0.2:0.4),
+                SplinePSF(fixed, -2.0:0.5:2.0, -2.0:0.5:2.0, 0.0:0.2:0.4), OwnDipolePSF(fixed),
+                ScalarPSF(1.4, 0.6, 1.518; grid_size = 16), GaussianPSF(0.13), AiryPSF(1.4, 0.6),
             )
-            @test_throws r"does not model a fixed dipole" integrate_pixels(
+            image = @test_logs (:warn, r"does not say which dipole") integrate_pixels(
                 psf, camera, emitter(z_dipole)
             )
+            @test image == integrate_pixels(psf, camera, Emitter3D(0.3, 0.3, 0.1, 100.0))
         end
     end
 
-    @testset "A positional pupil has unit energy" begin
+    @testset "A positional pupil keeps its energy" begin
         pupil = PupilFunction(1.4, 0.6, 1.518, ones(ComplexF64, 16, 16))
-        @test_throws r"energy is .*, not 1.*normalize!" ScalarPSF(1.4, 0.6, 1.518, pupil)
         keyword = ScalarPSF(1.4, 0.6, 1.518; pupil)
-        positional = ScalarPSF(1.4, 0.6, 1.518, M.normalize!(pupil))
+        positional = @test_logs ScalarPSF(1.4, 0.6, 1.518, M.normalize!(pupil))
         @test positional(0.1, 0.2, 0.3) == keyword(0.1, 0.2, 0.3)
-        # Files written before 0.5.7 may hold less: they load, normalized, and say so.
+        # A pupil that absorbs light images what it lets through.
+        pupil.field .*= 0.8
+        absorbing = @test_logs (:warn, r"energy is 0.64, .*normalizes a copy") ScalarPSF(
+            1.4, 0.6, 1.518, pupil
+        )
+        @test absorbing(0.1, 0.2, 0.3) ≈ 0.64 * keyword(0.1, 0.2, 0.3)
         mktempdir() do dir
-            stored = ScalarPSF(1.4, 0.6, 1.518; pupil)
-            stored.pupil.field .*= 0.8
-            save_psf(joinpath(dir, "old.h5"), stored)
-            loaded = @test_logs (:warn, r"has energy 0.64") match_mode = :any load_psf(
-                joinpath(dir, "old.h5")
-            )
+            file = save_psf(joinpath(dir, "psf.h5"), absorbing)
+            loaded = @test_logs (:warn, r"energy is 0.64") match_mode = :any load_psf(file)
+            @test loaded(0.1, 0.2, 0.3) ≈ absorbing(0.1, 0.2, 0.3)
+            # Files of the first format hold less for another reason: they load normalized.
+            M.HDF5.h5open(file, "r+") do f
+                M.HDF5.delete_attribute(f, "io_version")
+                M.HDF5.attributes(f)["io_version"] = "1.0.0"
+            end
+            loaded = @test_logs (:warn, r"has energy 0.64") match_mode = :any load_psf(file)
             @test loaded(0.1, 0.2, 0.3) ≈ keyword(0.1, 0.2, 0.3)
         end
     end
 
-    @testset "One source of aberration" begin
+    @testset "One source of aberration, or sources that agree" begin
         zc = ZernikeCoefficients(6)
         zc.phase[5] = 1.0
-        pupil = PupilFunction(1.4, 0.6, 1.518, ZernikeCoefficients(1); grid_size = 16)
-        pupil_data = pupil.field
-        @test_throws r"supply one" ScalarPSF(1.4, 0.6, 1.518; pupil, zernike_coeffs = zc)
-        @test_throws r"supply one" ScalarPSF(1.4, 0.6, 1.518; pupil_data, zernike_coeffs = zc)
-        @test_throws r"supply one" ScalarPSF(1.4, 0.6, 1.518; pupil, pupil_data)
-        for dipole in ((), (DipoleVector(1.0, 0.0, 0.0),))
-            @test_throws r"supply one" VectorPSF(
-                1.4, 0.6, dipole...; n_immersion = 1.518, base_pupil = pupil, base_zernike = zc
+        other = PupilFunction(1.4, 0.6, 1.518, ZernikeCoefficients(1); grid_size = 16)
+        own = PupilFunction(1.4, 0.6, 1.518, zc; grid_size = 16)
+        make(; kw...) = ScalarPSF(1.4, 0.6, 1.518; kw...)
+        @test_throws r"supply one" make(; pupil = other, zernike_coeffs = zc)
+        @test_throws r"supply one" make(; pupil_data = other.field, zernike_coeffs = zc)
+        @test_throws r"supply one" make(; pupil = own, pupil_data = other.field)
+        @test_throws r"supply one" make(; pupil = own, pupil_data = ones(ComplexF64, 8, 8))
+        zc32 = ZernikeCoefficients(Float32.(zc.mag), Float32.(zc.phase))
+        for psf in (
+                make(; pupil = own, zernike_coeffs = zc), make(; pupil = own, zernike_coeffs = zc32),
+                make(; pupil_data = 3 .* own.field, zernike_coeffs = zc),
+                make(; pupil = own, pupil_data = own.field, zernike_coeffs = zc),
             )
+            @test psf(0.1, 0.2, 0.3) ≈ make(; pupil = own)(0.1, 0.2, 0.3)
+            @test psf.zernike_coeffs.phase == zc.phase
+        end
+        for dipole in ((), (DipoleVector(1.0, 0.0, 0.0),))
+            vector(; kw...) = VectorPSF(1.4, 0.6, dipole...; n_immersion = 1.518, kw...)
+            @test_throws r"supply one" vector(; base_pupil = other, base_zernike = zc)
+            @test vector(; base_pupil = own, base_zernike = zc)(0.1, 0.2, 0.3) ≈
+                vector(; base_pupil = own)(0.1, 0.2, 0.3)
         end
     end
 
@@ -268,20 +318,38 @@
 
     @testset "Lengths are in microns" begin
         for T in (Float32, Float64)
-            for λ in (600, 0.01, 6.0e-7)
-                @test_throws r"in microns" AiryPSF(T(1.4), T(λ))
-                @test_throws r"in microns" ScalarPSF(T(1.4), T(λ), T(1.518))
-                @test_throws r"in microns" VectorPSF(T(1.4), T(λ))
-                @test_throws r"in microns" PupilFunction(T(1), T(λ), T(1.5), ones(Complex{T}, 4, 4))
+            makers = (
+                λ -> AiryPSF(T(1.4), T(λ)), λ -> ScalarPSF(T(1.4), T(λ), T(1.518); grid_size = 16),
+                λ -> VectorPSF(T(1.4), T(λ); grid_size = 16),
+                λ -> PupilFunction(T(1), T(λ), T(1.5), ones(Complex{T}, 4, 4)),
+            )
+            for make in makers
+                for λ in (600, 0.01, 6.0e-7)
+                    @test_logs (:warn, r"Wavelength .*in microns") make(λ)
+                end
+                for λ in (0, -0.6, Inf, NaN)
+                    @test_throws r"finite and positive" make(λ)
+                end
+                # Both ends of the range are inside it, however they round.
+                @test_logs make(0.1)
+                @test_logs make(10)
             end
             for σ in (130, 0.001, 1.3e-7)
-                @test_throws r"in microns" GaussianPSF(T(σ))
+                @test_logs (:warn, r"σ .*in microns") GaussianPSF(T(σ))
             end
-            # Both ends of each range are inside it, however they round.
-            @test AiryPSF(T(1.4), T(0.1)) isa AiryPSF{T}
-            @test AiryPSF(T(1.4), T(10)) isa AiryPSF{T}
-            @test GaussianPSF(T(0.01)) isa GaussianPSF{T}
-            @test GaussianPSF(T(10)) isa GaussianPSF{T}
+            @test_logs GaussianPSF(T(0.01))
+            @test_logs GaussianPSF(T(10))
+        end
+        # A PSF scales with its lengths: with all of them in nanometers an image is right.
+        image(psf, unit, z) = integrate_pixels(psf, unit .* (0.0:0.1:1.6), unit .* (0.0:0.1:1.6),
+            Emitter3D(0.82unit, 0.79unit, z * unit, 100.0))
+        for make in (
+                unit -> GaussianPSF(0.13unit), unit -> AiryPSF(1.4, 0.6unit),
+                unit -> ScalarPSF(1.4, 0.6unit, 1.518; grid_size = 32),
+                unit -> VectorPSF(1.4, 0.6unit; grid_size = 32),
+            )
+            nanometers = @test_logs (:warn, r"in microns") image(make(1000.0), 1000.0, 0.3)
+            @test nanometers ≈ image(make(1.0), 1.0, 0.3) rtol = 1.0e-10
         end
     end
 

@@ -1,13 +1,20 @@
 # src/pupil.jl
 
-# Lengths are in microns. The accepted ranges are those of the manual's Conventions page; a
-# length given in nanometers falls outside them. The limits are compared in the value's own
-# type, so 0.1f0 is inside.
+# Lengths are in microns. The ranges are those of the manual's Conventions page, and a length
+# given in nanometers falls outside them. An image whose every length is in another unit is
+# right, since a PSF scales with its lengths, so this warns. The limits are compared in the
+# value's own type: 0.1f0 is inside.
 function _check_micron_length(name, value::Real, lo, hi)
+    isfinite(value) && value > 0 || throw(ArgumentError(
+        "$name = $value must be finite and positive"))
     T = typeof(float(value))
-    T(lo) <= value <= T(hi) || throw(ArgumentError(
-        "$name = $value is outside $lo to $hi μm; lengths are in microns " *
-        "(600 nm is 0.6)"))
+    T(lo) <= value <= T(hi) || _warn_micron_length(name, value, lo, hi)
+    return nothing
+end
+@noinline function _warn_micron_length(name, value, lo, hi)
+    @warn "$name = $value is outside $lo to $hi μm. Lengths are in microns (600 nm is 0.6); " *
+        "in another unit an image is right only if every length is in it, pixel edges and " *
+        "emitter positions included" maxlog = 1
     return nothing
 end
 _check_wavelength(λ::Real) = _check_micron_length("Wavelength λ", λ, 0.1, 10)
@@ -64,6 +71,14 @@ kpixelsize(p::PupilFunction) = 2kmax(p) / (size(p.field, 1) - 1)
 # Whether two optical parameters are the same number. One of them may have passed through
 # Float32, which rounds by up to 6e-8 and leaves no trace in the type.
 _same_optics(a::Real, b::Real) = isapprox(a, b; rtol=1e-6)
+
+# Whether two pupils have the same field inside the aperture, whatever their scale.
+function _same_pupil(a::PupilFunction, b::PupilFunction)
+    size(a.field) == size(b.field) || return false
+    inside = [_pupil_sample(a, I[2], I[1])[4] for I in CartesianIndices(a.field)]
+    u, v = a.field[inside], b.field[inside]
+    iszero(u) || iszero(v) ? false : isapprox(u ./ norm(u), v ./ norm(v); rtol=1e-5)
+end
 
 # The pupil sum resolves a defocus while its phase turns by less than a quarter cycle from
 # one sample to the next. The turn is the pupil step times the lateral distance a ray travels,

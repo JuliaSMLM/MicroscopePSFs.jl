@@ -136,7 +136,7 @@
         for args in ((), (nothing,), (ZernikeCoefficients(1),))
             @test_throws ArgumentError ScalarPSF(1.4, 0.6, 1.518, zero_pupil, args...)
         end
-        @test_throws r"energy is 0.0, not 1" ScalarPSF(1.4, 0.6, 1.518, zero_pupil)
+        @test_throws r"energy is 0.0" ScalarPSF(1.4, 0.6, 1.518, zero_pupil)
         @test_throws ArgumentError ScalarPSF(1.4, 0.6, 1.518; pupil = zero_pupil)
         pupil = MicroscopePSFs.normalize!(
             PupilFunction(1.4, 0.6, 1.518, ones(ComplexF64, 16, 16))
@@ -1013,7 +1013,7 @@ end
         @test M._pupil_energy(pupil) == 0.0f0
         original = copy(pupil.field)
         for args in ((), (nothing,), (ZernikeCoefficients(1; T = Float32),))
-            @test_throws r"energy is 0.0, not 1" ScalarPSF(
+            @test_throws r"energy is 0.0" ScalarPSF(
                 1.4f0, 0.6f0, 1.518f0, pupil, args...
             )
             @test pupil.field == original

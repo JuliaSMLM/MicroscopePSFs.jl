@@ -51,10 +51,11 @@ function _load_psf_impl(file::_H5Parent, ::Type{ScalarPSF})
     # Create pupil function from field data
     pupil = PupilFunction(nₐ, λ, n, field)
 
-    # Versions before 0.5.7 normalized over the square grid and evaluated inside the circular
-    # aperture, so a pupil filled to the corners was stored with less than unit energy.
+    # Versions before 0.5.7, which wrote file format 1.0, normalized over the square grid and
+    # evaluated inside the circular aperture, so a pupil filled to the corners was stored with
+    # less than unit energy. In a later file the energy is what the caller gave.
     energy = _pupil_energy(pupil)
-    if !isapprox(energy, 1; atol=0.01)
+    if _file_version(file) < v"1.1" && !isapprox(energy, 1; atol=0.01)
         @warn "The stored pupil has energy $(round(energy; sigdigits=4)), so images from it held " *
             "that many times the photons; it is normalized to 1 now. If it was made for " *
             "another NA, wavelength or index, build the PSF again"

@@ -73,7 +73,9 @@ The PSFs are checked over this range:
 | Axial position z | within the depth the pupil grid resolves, a few μm at high NA; see below |
 | Photons per emitter | up to 10¹² |
 
-A wavelength or a Gaussian σ outside its range is refused: a length given in nanometers falls there.
+A wavelength or a Gaussian σ outside its range warns: a length given in nanometers falls there. A PSF
+scales with its lengths, so an image is right in another unit when every length is in it: wavelength or σ,
+pixel edges, emitter positions and the ranges of a table.
 
 Inside the ranges, every PSF gives finite, non-negative intensities for `Float32`, `Float64` and
 integer inputs and any mix of them.

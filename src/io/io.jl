@@ -85,9 +85,7 @@ function load_psf(filename::String)
     h5open(filename, "r") do file
         # Check version compatibility
         attrs = attributes(file)
-        file_version = haskey(attrs, "io_version") ?
-            read(attrs["io_version"]) : string(MIN_SUPPORTED_VERSION)
-        _check_version_compatibility(file_version)
+        _check_version_compatibility(string(_file_version(file)))
         
         # Read object type as a base type name
         type_str = read(attrs["psf_type"])
@@ -123,6 +121,13 @@ function _resolve_psf_type(type_str::AbstractString)
             "expected a MicroscopePSFs type name such as \"SplinePSF\""))
     end
     return getfield(MicroscopePSFs, sym)
+end
+
+# Version of the format a file, or the file of a group, was written in.
+function _file_version(parent::_H5Parent)
+    attrs = attributes(HDF5.file(parent))
+    return haskey(attrs, "io_version") ? VersionNumber(read(attrs["io_version"])) :
+        MIN_SUPPORTED_VERSION
 end
 
 # Version compatibility check
