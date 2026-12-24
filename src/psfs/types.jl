@@ -177,7 +177,7 @@ A point spread function (PSF) represented as a B-spline interpolation.
 - `x_min`, `x_max`, `y_min`, `y_max`, `z_min`, `z_max`: Cached bounds for fast evaluation
 - `original_grid`: Original grid data used to create the interpolation
 - `interp_order`: Interpolation order used (0=constant, 1=linear, 3=cubic)
-- `signed`: Whether the grid holds negative samples, which are then kept
+- `least`: Smallest value the table gives: 0, or `-Inf` for a grid that holds negative samples
 
 # Notes
 - Coordinates and ranges are in physical units (typically microns)
@@ -198,12 +198,12 @@ struct SplinePSF{T<:AbstractFloat, IT<:AbstractInterpolation} <: AbstractPSF
     z_max::T
     original_grid::Array{T}
     interp_order::Int
-    signed::Bool
+    least::T
 end
 
 # The last field follows from the grid.
 (::Type{S})(spline, x_range, y_range, z_range, x_min, x_max, y_min, y_max, z_min, z_max,
         original_grid, interp_order) where {S<:SplinePSF} =
     S(spline, x_range, y_range, z_range, x_min, x_max, y_min, y_max, z_min, z_max,
-        original_grid, interp_order, any(<(0), original_grid))
+        original_grid, interp_order, any(<(0), original_grid) ? -Inf : 0.0)
 

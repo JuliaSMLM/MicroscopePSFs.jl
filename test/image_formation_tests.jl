@@ -404,7 +404,7 @@ end
         @test nanometers ≈ image(table(1.0), 1.0, 0.0) rtol = 1.0e-3
         # Said once for every length, so that one right use does not hide a wrong one.
         shown = IOBuffer()
-        Base.CoreLogging.with_logger(Base.CoreLogging.ConsoleLogger(shown)) do
+        Base.CoreLogging.with_logger(Base.CoreLogging.SimpleLogger(shown)) do
             foreach(λ -> AiryPSF(1.4, λ), (600.0, 600.0, 700.0))
             GaussianPSF(600.0)
         end

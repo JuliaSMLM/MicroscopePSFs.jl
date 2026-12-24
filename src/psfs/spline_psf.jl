@@ -412,12 +412,12 @@ function (psf::SplinePSF)(x::Real, y::Real, z::Real)
     # Note the order: since our data is (y, x, z), we call it as (y, x, z).
     return _nonnegative(psf.spline(_off_the_end(y, psf.spline, 1, psf.y_min, psf.y_max),
         _off_the_end(x, psf.spline, 2, psf.x_min, psf.x_max),
-        _off_the_end(z, psf.spline, 3, psf.z_min, psf.z_max)), psf.signed)
+        _off_the_end(z, psf.spline, 3, psf.z_min, psf.z_max)), psf.least)
 end
 
 # Cubic interpolation can dip below zero between samples; an intensity cannot. NaN stays NaN. A
 # table with negative samples keeps them: noise around zero averages out only with both signs.
-_nonnegative(v::Real, signed::Bool) = ifelse(!signed & (_primal(v) < 0), zero(v), v)
+_nonnegative(v::Real, least) = ifelse(_primal(v) < least, zero(v), v)
 
 # --- Define evaluation for 2D PSF ---
 
@@ -458,11 +458,11 @@ function (psf::SplinePSF)(x::Real, y::Real)
 
     # For 2D PSFs
     if psf.z_range === nothing
-        return _nonnegative(psf.spline(y, x), psf.signed)
+        return _nonnegative(psf.spline(y, x), psf.least)
     else
         # For 3D PSFs, check if z=0 is in range
         if psf.z_min <= 0.0 && psf.z_max >= 0.0
-            return _nonnegative(psf.spline(y, x, 0.0), psf.signed)
+            return _nonnegative(psf.spline(y, x, 0.0), psf.least)
         else
             return zero(Float64)
         end
@@ -492,7 +492,7 @@ struct _SplineGrid{T,L,V,X,Y,Z,C}
     rows::UnitRange{Int}        # coefficient rows that any y touches
     dark_x::Vector{Bool}        # points outside the table, where the PSF is zero
     dark_y::Vector{Int}
-    signed::Bool
+    least::Float64              # a Bool here made Enzyme lose derivatives on Julia 1.10
     plane::Vector{V}            # coefficient column k summed over z, [row]
     strips::NTuple{L,Vector{V}} # and over y, [y]
     held::Vector{Int}           # the k of every strip
@@ -530,17 +530,17 @@ function _separable_grid(::typeof(_intensity), psf::SplinePSF, xs, ys, z::Vararg
         _axis_weights(spline, 1, ys, psf.y_min, psf.y_max),
         isempty(depth) ? nothing : only(_axis_weights(spline, 3, depth, psf.z_min, psf.z_max)),
         [dark || _outside(x, psf.x_min, psf.x_max) for x in xs],
-        [j for (j, y) in enumerate(ys) if _outside(y, psf.y_min, psf.y_max)], psf.signed)
+        [j for (j, y) in enumerate(ys) if _outside(y, psf.y_min, psf.y_max)], psf.least)
 end
 
 function _spline_grid(coefs, x::Vector{<:Interpolations.WeightedAdjIndex{L}}, y, z,
-        dark_x, dark_y, signed) where {L}
+        dark_x, dark_y, least) where {L}
     rows = minimum(w -> first(_touched(w)), y):maximum(w -> last(_touched(w)), y)
     V = promote_type(eltype(coefs), _weight_type(y), isnothing(z) ? Bool : _weight_type((z,)))
     T = promote_type(V, _weight_type(x))
     strips = ntuple(_ -> Vector{V}(undef, length(y)), Val(L))
     return _SplineGrid{T,L,V,eltype(x),eltype(y),typeof(z),typeof(coefs)}(
-        coefs, x, y, z, rows, dark_x, dark_y, signed, Vector{V}(undef, length(rows)), strips,
+        coefs, x, y, z, rows, dark_x, dark_y, least, Vector{V}(undef, length(rows)), strips,
         fill(first(axes(coefs, 2)) - 1, L), Vector{T}(undef, length(y)))
 end
 
@@ -556,7 +556,7 @@ function _column(grid::_SplineGrid{T,L}, i) where {T,L}
     end
     strips = map(slot -> grid.strips[slot], slots)
     @inbounds @simd for r in eachindex(grid.values)
-        grid.values[r] = _nonnegative(_weighted_sum(weights, strips, r), grid.signed)
+        grid.values[r] = _nonnegative(_weighted_sum(weights, strips, r), grid.least)
     end
     grid.values[grid.dark_y] .= zero(T)
     return grid.values
