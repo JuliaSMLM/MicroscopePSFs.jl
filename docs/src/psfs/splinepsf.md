@@ -78,7 +78,7 @@ SplinePSF(psf::AbstractPSF;
 
 ## Key Features
 
-- **Performance Acceleration**: Significantly faster evaluation of complex PSFs
+- **Performance Acceleration**: Images take 100 to 300 times less time than from the pupil models
 - **Experimental PSF Support**: Can represent measured PSF data from calibration beads
 - **Smooth Interpolation**: Cubic splines provide continuous second derivatives, except where
   the interpolation dips below zero between samples: the intensity is cut off at zero there
@@ -106,7 +106,7 @@ scalar_psf = ScalarPSF(1.4, 0.532, 1.518)
 x_range = y_range = range(-2.0, 2.0, step=0.05)  # μm, 0.05μm step size
 z_range = range(-1.0, 1.0, step=0.1)  # μm, 0.1μm step size
 
-# Create a spline representation (this step may take time)
+# Create a spline representation
 spline_psf = SplinePSF(scalar_psf, x_range, y_range, z_range)
 
 # Alternative: use the convenience constructor with auto-ranges
@@ -136,9 +136,12 @@ coordinates outside the sampled range return zero.
 
 ## Performance Considerations
 
-- **Initial Construction**: Creating the SplinePSF can be slow for complex source PSFs
-- **Evaluation Speed**: Once created, evaluation is very fast (typically 10-100× faster than source PSF)
-- **Memory Usage**: Memory scales with grid size (O(nx×ny×nz))
+- **Initial Construction**: A table of 81×81×21 samples takes about 0.03 s from a `ScalarPSF` and 0.2 s
+  from a rotating-dipole `VectorPSF` with the default pupil grid, on one thread of a desktop computer
+- **Evaluation Speed**: See the [times of the models](overview.md#Performance-and-Automatic-Differentiation)
+- **Memory Usage**: Memory scales with grid size (O(nx×ny×nz)). When many tasks make images at once
+  from a table larger than the processor's cache, reading the table sets the speed; use no finer
+  steps than the accuracy needs
 - **Interpolation Order**: Higher order provides more accuracy at slight computational cost
 - **Boundary Handling**: Returns 0 for positions outside the grid boundaries
   Rendering an emitter with finite z outside a 3D spline's sampled z range warns

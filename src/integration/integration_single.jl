@@ -39,14 +39,7 @@ function integrate_pixels!(
     sampling::Union{Nothing,Integer}=nothing,
     threaded::Bool=true
 ) where T <: Real
-    
-    # Define a function that handles both 2D and 3D cases automatically
-    eval_func = if supports_3d(psf) && has_z_coordinate(emitter)
-        (p, x, y, z) -> p(x, y, z)
-    else
-        (p, x, y) -> p(x, y)
-    end
-    
+
     # Perform integration
     _integrate_pixels_generic!(
         result,
@@ -54,7 +47,7 @@ function integrate_pixels!(
         pixel_edges_x,
         pixel_edges_y,
         emitter,
-        eval_func,  # Pass this flexible function
+        _intensity,
         sampling=sampling,
         threaded=threaded
     )
@@ -250,7 +243,8 @@ Automatically handles z-coordinate if both PSF and emitter support it.
 - `sampling::Union{Nothing,Integer}=nothing`: Gauss-Legendre points per pixel axis; `nothing`
   chooses enough of them for the PSF and pixel size, at least 3
 - `threaded::Bool=true`: Whether to use multi-threading for integration
-  Set to false when using with automatic differentiation frameworks
+  Set to false when using with automatic differentiation frameworks. `SplinePSF`, `ScalarPSF`,
+  `VectorPSF` and the wrappers over them compute an image on one thread either way
 
 # Returns
 - `Matrix{T}`: Integrated intensities; T is the type of `emitter.photons`, or floating point for an integer count

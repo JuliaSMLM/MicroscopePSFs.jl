@@ -83,13 +83,15 @@ All integration functions accept these optional parameters:
 
    `sampling=1` is the value at the pixel center times the pixel area; it is right only for a
    [`SplinePSF`](psfs/splinepsf.md) made from pixel values. A `GaussianPSF` is integrated exactly
-   whatever the number. The time grows with the square of `sampling`.
+   whatever the number. More points take more time; for an `AiryPSF` the time grows with their square.
 
 3. **Threading** (`threaded`): Controls parallelization
    ```julia
    # Disable multithreading (necessary for automatic differentiation)
    pixels = integrate_pixels(psf, camera, emitter, threaded=false)
    ```
+   Threads are used for a `GaussianPSF`, an `AiryPSF` and PSF types of your own. The other models
+   compute an image on one thread. To use more, make different images in different tasks.
 
 The support parameter optimization is particularly valuable for multi-emitter simulations. The threading parameter is important when using these functions with automatic differentiation frameworks.
 
@@ -175,7 +177,11 @@ The interface is designed to be both flexible and performant. For high-performan
 
 1. Using the `support` parameter to limit calculations to relevant regions
 2. Using SplinePSF to pre-compute complex PSFs for faster evaluation 
+   (see [the times of the models](psfs/overview.md#Performance-and-Automatic-Differentiation))
 3. Selecting the appropriate PSF model for your needs (simpler models are faster)
+4. Calling `integrate_pixels` for an image, not the PSF at every pixel. The points of an image form a
+   grid, on which a `SplinePSF` or a pupil model shares most of the work between points. The
+   values are those of single points, up to rounding.
 
 ### Automatic Differentiation Compatibility
 

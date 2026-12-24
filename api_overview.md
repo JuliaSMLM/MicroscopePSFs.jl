@@ -116,8 +116,8 @@ ScalarPSF and VectorPSF default to `grid_size=128`; supplied scalar pupils,
 scalar pupil data, and vector base pupils retain their own grids.
 `support=Inf` selects the whole camera; explicit support and spline sampling
 ranges may extend beyond the field. Vector pupils require `nₐ <= n_immersion`.
-The scalar default takes about four times the evaluation time of grid 64;
-see the ScalarPSF guide for measured cases.
+One point of the scalar default takes about four times as long as at grid 64, an image
+1.4 to 4 times as long; see the ScalarPSF guide for measured cases.
 All-Float32 ScalarPSF, AiryPSF, and GaussianPSF inputs produce Float32 values.
 SplinePSF evaluation returns NaN for nonfinite coordinates.
 
@@ -275,7 +275,7 @@ image_z = integrate_pixels(psf_z, camera, emitter_z)
 ### 4. Performance Optimization with Splines
 
 ```julia
-# Original PSF (slow for many evaluations)
+# Original PSF: about 6 ms per emitter on a camera of 100 by 100 pixels
 psf = ScalarPSF(1.4, 0.680, 1.52)
 
 # Convert to spline (fast evaluation)
@@ -287,7 +287,7 @@ emitters = [Emitter3D(rand()*10, rand()*10, randn()*0.5, 1000.0)
             
 @time image_slow = integrate_pixels(psf, camera, emitters)
 @time image_fast = integrate_pixels(psf_spline, camera, emitters)
-# Spline version is typically 10-100x faster
+# The spline version is more than 100 times faster
 ```
 
 ## Complete Examples
@@ -388,7 +388,7 @@ axial_intensity = [psf(0.0, 0.0, zi) for zi in z_range]
 ## Important Notes
 
 1. **Memory efficiency**: Use `support` parameter in `integrate_pixels` to limit computation region
-2. **Threading**: Multi-emitter integration is automatically parallelized
+2. **Threading**: `GaussianPSF`, `AiryPSF` and PSF types of your own integrate the pixels of an image in parallel; the other models use one thread per image
 3. **Automatic differentiation**: Compatible with Enzyme.jl for gradient computations
 4. **Normalization**: PSFs are normalized so total integrated intensity equals photon count
 5. **Coordinate system**: (0,0) is at the corner of the first pixel, not the center

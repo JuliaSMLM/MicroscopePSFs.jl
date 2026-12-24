@@ -277,9 +277,7 @@ function _calculate_field_amplitude(
     if isnan(x) || isnan(y) || isnan(z)
         return fill!(result, Complex{T}(NaN, NaN))
     end
-    _check_depth(z, _lowest_depth(nₐ, n_medium))
-    _check_defocus_sampling(kpixelsize(pupil), size(pupil.Ex.field, 1),
-        0.95 * min(nₐ, n_medium) / λ, (z, n_medium / λ), (-z_stage, n_immersion / λ))
+    _check_vector_depth(pupil, nₐ, λ, n_medium, n_immersion, z_stage, z)
     halfwidth = _alias_free_halfwidth(pupil)
     if _outside_field_window(x, halfwidth) || _outside_field_window(y, halfwidth)
         return result
@@ -315,6 +313,13 @@ function _calculate_field_amplitude(
     end
 
     return result
+end
+
+function _check_vector_depth(pupil, nₐ, λ, n_medium, n_immersion, z_stage, z)
+    _check_depth(z, _lowest_depth(nₐ, n_medium))
+    _check_defocus_sampling(kpixelsize(pupil), size(pupil.Ex.field, 1),
+        0.95 * min(nₐ, n_medium) / λ, (z, n_medium / λ), (-z_stage, n_immersion / λ))
+    return nothing
 end
 
 """
@@ -381,6 +386,35 @@ function dipole_fields(psf::VectorPSF, x::Real, y::Real, z::Real)
     return [_calculate_field_amplitude(v, psf.nₐ, psf.λ, psf.n_medium,
         psf.n_coverslip, psf.n_immersion, psf.z_stage, x, y, z)
         for v in psf.vector_pupils]
+end
+
+# --- Evaluation on a grid of points ---
+
+_separates(::VectorPSF, ::Real) = true
+_lateral_limits(psf::VectorPSF) = _window_limits(first(psf.vector_pupils))
+
+function _dipole_field_grids(psf::VectorPSF{T}, xs, ys, z::Real) where {T}
+    p = first(psf.vector_pupils)    # all share their optics and grid
+    _check_vector_depth(p, psf.nₐ, psf.λ, psf.n_medium, psf.n_immersion, psf.z_stage, z)
+    N, kmax_val, halfwidth = size(p.Ex.field, 1), psf.nₐ / psf.λ, _alias_free_halfwidth(p)
+    kpixel, center = 2 * kmax_val / (N - 1), (N + 1) / 2
+    axial = map(CartesianIndices(p.Ex.field)) do I
+        _, _, kr2, inside = _vector_pupil_sample(I[2], I[1], center, kpixel, kmax_val^2)
+        kz = calculate_wave_vectors(kr2, psf.λ, psf.n_medium, psf.n_coverslip, psf.n_immersion)
+        phase = cis(2π * calculate_axial_phase(z, psf.z_stage, kz...))
+        inside ? phase * kpixel^2 : zero(phase)
+    end
+    waves_x, waves_y = (_lateral_waves(u, N, kpixel, halfwidth) for u in (xs, ys))
+    # The element type the fields have at one point.
+    R = promote_type(T, eltype(xs), eltype(ys), typeof(z))
+    return map(psf.vector_pupils) do pupil
+        E = Array{Complex{R}}(undef, length(ys), length(xs), 2)
+        for (c, component) in enumerate((pupil.Ex, pupil.Ey))
+            # map, because Enzyme cannot reverse a broadcast of two element types
+            E[:, :, c] = _grid_field(map(*, component.field, axial), waves_x, waves_y)
+        end
+        E
+    end
 end
 
 """
@@ -508,7 +542,7 @@ Uses the flexible core integration function that handles vector returns.
 - `camera`: Camera geometry defining pixel edges
 - `emitter`: Emitter with position information
 - `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
-- `threaded`: Whether to use multi-threading for integration (default: true)
+- `threaded`: Not used: an image from this PSF is computed on one thread
 
 # Returns
 - The `result` array, filled with integrated complex amplitudes for each polarization
@@ -546,7 +580,7 @@ Specialized version of amplitude integration for VectorPSF that preserves polari
 - `camera`: Camera geometry defining pixel edges
 - `emitter`: Emitter with position information
 - `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
-- `threaded`: Whether to use multi-threading for integration (default: true)
+- `threaded`: Not used: an image from this PSF is computed on one thread
 
 # Returns
 - 3D array of integrated complex amplitudes with dimensions [y, x, pol]
@@ -584,7 +618,7 @@ Special version for VectorPSF that preserves polarization components.
 - `camera`: Camera geometry defining pixel edges
 - `emitters`: Vector of emitters with position information
 - `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
-- `threaded`: Whether to use multi-threading for integration (default: true)
+- `threaded`: Not used: an image from this PSF is computed on one thread
 
 # Returns
 - 3D array of integrated complex amplitudes with dimensions [y, x, pol]

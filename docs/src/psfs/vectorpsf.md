@@ -177,7 +177,8 @@ psf_aberrated = VectorPSF(
 
 1. **Computational Intensity**: Most computationally demanding PSF model
 2. **Parameter Complexity**: Requires understanding of multiple physical parameters
-3. **Speed**: Significantly slower than other PSF models, especially with fine grid sizes
+3. **Speed**: The slowest PSF model, especially with fine grid sizes: about 4 ms for an image of
+   20 by 20 pixels, 300 times a `SplinePSF`
 
 For standard usage patterns, camera integration, and comparison with other PSF types, see the [PSF Overview](overview.md).
 

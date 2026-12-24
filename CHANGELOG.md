@@ -5,6 +5,11 @@ Changes a caller has to act on. Full notes for every version are on the
 
 ## [Unreleased]
 
+- `SplinePSF`, `ScalarPSF`, `VectorPSF` and the wrappers over them compute an image on one thread, whatever
+  `threaded` says; to use more threads, make different images in different tasks. The values are the
+  same up to rounding: 13 digits, or 5 for `Float32` optics and positions. The time is shorter: on one
+  thread, an image of 20 by 20 pixels takes 15 to 20 times less from a `SplinePSF`, and more than 1,000 times
+  less from a `ScalarPSF` or `VectorPSF` at the default pupil grid, and so does a table made from one.
 - Pixel values are the PSF integrated over the pixel. `sampling` counts Gauss-Legendre points per axis,
   where it counted equally spaced ones, and its default follows from the pixel size and λ/NA (at
   least 3; it was 2). Every image but a Gaussian one changes: at NA 1.4 and wavelength 0.6 μm the

@@ -44,7 +44,7 @@ zc = ZernikeCoefficients(15)
 zc.phase[6] = 0.5  # Add vertical astigmatism 
 psf = ScalarPSF(1.4, 0.532, 1.52; zernike_coeffs=zc)
 
-# Create SplinePSF for speed. This is the slowest part of the simulation.
+# Create SplinePSF for speed
 xy_sampling, z_sampling = 0.05, 0.1
 x_range = y_range = -1.0:xy_sampling:1.0
 z_range = -1.0:xy_sampling:1.0
