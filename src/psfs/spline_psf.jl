@@ -493,18 +493,22 @@ Base.eltype(::_SplineGrid{T}) where {T} = T
 
 # Coefficients a coordinate touches along axis d and their weights, as Interpolations takes
 # them when it evaluates one point.
-function _axis_weights(spline, d, coordinates, lo, hi)
+function _axis_weights(spline, d, coordinates)
     nodes, flag, range = axes(spline, d), Interpolations.itpflag(spline), spline.ranges[d]
-    # Asked once for all of them, which keeps the loop below fast: few images reach an end.
-    δ = _end_margin(lo, hi)
-    if !all(u -> lo + δ <= _primal(u) <= hi - δ, coordinates)
-        coordinates = map(u -> _off_the_end(u, range, lo, hi), coordinates)
-    end
     return map(coordinates) do u
         t = clamp(Interpolations.coordlookup(range, u), first(nodes), last(nodes))
         only(Interpolations.weightedindexes(
             (Interpolations.value_weights,), (flag,), (nodes,), (t,)))
     end
+end
+
+# Whether any of them is on an end is asked once, which keeps the loop above fast.
+function _axis_weights(spline, d, coordinates, lo, hi)
+    δ = _end_margin(lo, hi)
+    all(u -> lo + δ <= _primal(u) <= hi - δ, coordinates) &&
+        return _axis_weights(spline, d, coordinates)
+    return _axis_weights(
+        spline, d, map(u -> _off_the_end(u, spline.ranges[d], lo, hi), coordinates))
 end
 
 function _separable_grid(::typeof(_intensity), psf::SplinePSF, xs, ys, z::Vararg{Real})
