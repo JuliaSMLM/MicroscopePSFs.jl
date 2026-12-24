@@ -240,6 +240,21 @@ function _integrate_pixels_core!(
     )
 end
 
+function _check_result_size(result, nx, ny)
+    if result isa AbstractMatrix
+        # For 2D result (scalar return case)
+        size(result) == (ny, nx) || 
+            throw(DimensionMismatch("Result array dimensions $(size(result)) do not match expected ($ny, $nx)"))
+    elseif result isa AbstractArray{<:Any,3}
+        # For 3D result (vector return case)
+        size(result)[1:2] == (ny, nx) || 
+            throw(DimensionMismatch("First two dimensions of result $(size(result)[1:2]) do not match expected ($ny, $nx)"))
+    else
+        throw(ArgumentError("Unsupported result array type: $(typeof(result))"))
+    end
+    return nothing
+end
+
 # The integration itself; integer coordinates have already been converted.
 function _integrate_float_pixels_core!(
     result::AbstractArray,
@@ -253,19 +268,7 @@ function _integrate_float_pixels_core!(
 )
     nx = length(pixel_edges_x) - 1
     ny = length(pixel_edges_y) - 1
-    
-    # Get basic result dimensions and validate
-    if result isa AbstractMatrix
-        # For 2D result (scalar return case)
-        size(result) == (ny, nx) || 
-            throw(DimensionMismatch("Result array dimensions $(size(result)) do not match expected ($ny, $nx)"))
-    elseif result isa AbstractArray{<:Any,3}
-        # For 3D result (vector return case)
-        size(result)[1:2] == (ny, nx) || 
-            throw(DimensionMismatch("First two dimensions of result $(size(result)[1:2]) do not match expected ($ny, $nx)"))
-    else
-        throw(ArgumentError("Unsupported result array type: $(typeof(result))"))
-    end
+    _check_result_size(result, nx, ny)
 
     function process_pixel(ix, iy)
         value = _pixel_integral(func, pixel_edges_x[ix], pixel_edges_x[ix + 1],
@@ -334,7 +337,7 @@ Supports functions that return either scalars or vectors/tensors.
 - `psf`: Point spread function to integrate
 - `pixel_edges_x`, `pixel_edges_y`: Arrays defining pixel edge coordinates
 - `emitter`: Emitter with position information
-- `f`: Function to evaluate (e.g., (p,x,y) -> p(x,y) for intensity)
+- `f`: What to integrate, `_intensity` or `amplitude`
 - `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
 - `threaded`: Whether to use multi-threading for integration (default: true)
 
@@ -352,26 +355,29 @@ function _integrate_pixels_generic!(
     threaded::Bool=true
 )
     _check_emitter(psf, emitter)
+    points = _points_per_axis(sampling, psf,
+        max(_widest_pixel(pixel_edges_x), _widest_pixel(pixel_edges_y)))
     if supports_3d(psf) && has_z_coordinate(emitter)
-        # An integer z becomes floating point, as the lateral coordinates do in the core.
-        z₀ = _float_coordinate(emitter.z)
-        eval_func = (x, y) -> f(psf, x, y, z₀)
-    else
-        eval_func = (x, y) -> f(psf, x, y)
+        # An integer z becomes floating point, as the lateral coordinates do.
+        return _integrate_pixels_at!(result, f, psf, pixel_edges_x, pixel_edges_y,
+            emitter.x, emitter.y, points, threaded, _float_coordinate(emitter.z))
     end
-    
-    # Call core integration function
-    return _integrate_pixels_core!(
-        result,
-        pixel_edges_x,
-        pixel_edges_y,
-        eval_func,
-        emitter.x,
-        emitter.y;
-        sampling=_points_per_axis(sampling, psf,
-            max(_widest_pixel(pixel_edges_x), _widest_pixel(pixel_edges_y))),
-        threaded=threaded
-    )
+    return _integrate_pixels_at!(result, f, psf, pixel_edges_x, pixel_edges_y,
+        emitter.x, emitter.y, points, threaded)
+end
+
+# On the grid of all rule points where the PSF has one, and point by point otherwise.
+function _integrate_pixels_at!(result, f, psf, pixel_edges_x, pixel_edges_y,
+        emitter_x, emitter_y, points, threaded, z::Vararg{Real,N}) where {N}
+    if _on_fast_grid(psf, pixel_edges_x, pixel_edges_y, z...) &&
+            isfinite(emitter_x) && isfinite(emitter_y)
+        _check_result_size(result, length(pixel_edges_x) - 1, length(pixel_edges_y) - 1)
+        return _integrate_grid!(result, f, psf,
+            _float_coordinates(pixel_edges_x), _float_coordinates(pixel_edges_y),
+            _float_coordinate(emitter_x), _float_coordinate(emitter_y), _gauss_rule(points), z...)
+    end
+    return _integrate_pixels_core!(result, pixel_edges_x, pixel_edges_y,
+        (x, y) -> f(psf, x, y, z...), emitter_x, emitter_y; sampling=points, threaded=threaded)
 end
 
 """

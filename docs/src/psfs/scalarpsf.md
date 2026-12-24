@@ -80,8 +80,8 @@ values depend on the optics, aberrations, and sampled positions.
 
 ### Evaluation cost and a defocused-image example
 
-The default grid of 128 takes about four times the evaluation time of grid 64.
-With NA 1.2, wavelength 0.520 microns, index 1.3, and an unaberrated pupil, a
+One point takes about four times as long at the default grid of 128 as at grid 64; an image or a
+table takes 1.4 to 4 times as long, least when it has many points. With NA 1.2, wavelength 0.520 microns, index 1.3, and an unaberrated pupil, a
 21×21-pixel frame on `[-1, 1]` microns per axis, `support=3`, `sampling=10`, and
 10,000 photons gives the following maximum absolute pixel errors divided by
 the peak of a 1024-sample pupil reference. These finite-reference measurements
@@ -92,12 +92,9 @@ use the same pixel quadrature at each grid size.
 | 64 | 0.6245% | 4.5750% | 2.2149% |
 | 128 | 0.1682% | 1.2189% | 0.8065% |
 
-Over z = -1, -0.5, 0, 0.5, and 1 microns, warmed single-image medians from three
-repetitions per z are 2.449–2.613 s at grid 64 and 9.811–10.269 s at grid 128.
-An 81×81×21 PSF tabulation with NA 1.2, wavelength 0.6 microns, index 1.33, and
-`zc.phase[6]=0.5` rad takes 27.80 s at grid 64 and 93.05 s at grid 128, including
-its first tabulation and compilation. These are local measurements on a shared
-host with four Julia threads; they are not portable latency guarantees.
+Such an image takes about 2 ms at grid 64 and 3 ms at grid 128, and an 81×81×21 PSF tabulation with
+NA 1.2, wavelength 0.6 microns, index 1.33, and `zc.phase[6]=0.5` rad takes 14 and 34 ms.
+These are medians of warmed calls on one thread of a desktop computer (AMD Ryzen 9 5950X).
 
 ## Key Features
 

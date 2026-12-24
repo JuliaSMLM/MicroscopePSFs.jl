@@ -82,8 +82,12 @@ end
     return nothing
 end
 
+_check_scalar_defocus(p::PupilFunction, z) = _check_defocus_sampling(
+    kpixelsize(p), size(p.field, 1), 0.95 * min(kmax(p), k₀(p)), (z, k₀(p)))
+
 # Half width of the sampled pupil's alias-free image field, in emitter coordinates.
 _alias_free_halfwidth(p) = inv(2kpixelsize(p))
+_window_limits(pupil) = (h = _alias_free_halfwidth(pupil); ((-h, h), (-h, h)))
 
 # AD extensions unwrap coordinates only for window membership, keeping their precision.
 _primal(x::Real) = x
@@ -253,7 +257,7 @@ function amplitude(p::PupilFunction{T}, x::Real, y::Real, z::Real) where {T}
     if isnan(x) || isnan(y) || isnan(z)
         return Complex{R}(NaN, NaN)
     end
-    _check_defocus_sampling(kpixelsize(p), size(p.field, 1), 0.95 * min(kmax(p), k₀(p)), (z, k₀(p)))
+    _check_scalar_defocus(p, z)
     halfwidth = _alias_free_halfwidth(p)
     if _outside_field_window(x, halfwidth) || _outside_field_window(y, halfwidth)
         return zero(Complex{R})
@@ -287,4 +291,41 @@ function amplitude(p::PupilFunction{T}, x::Real, y::Real, z::Real) where {T}
     end
 
     return all_float32 ? ComplexF32(result * Float64(kpix)^2) : result * kpix^2
+end
+
+# exp(2πi(kx x + ky y)) is a factor in x times one in y, so on a grid of points the sum over
+# the pupil is one sum over ky and then one over kx. Complex matrices are pairs of real ones
+# here, in plain loops: Enzyme cannot reverse the BLAS product of complex matrices, whose
+# threads would also compete with those of a caller that makes many images at once.
+
+# The factors of one axis, [pupil sample, coordinate]; zero outside the field window.
+function _lateral_waves(coordinates, grid_size, kpixel, halfwidth)
+    center = (grid_size + 1) / 2
+    waves = map(Iterators.product(1:grid_size, coordinates)) do (i, u)
+        wave = sincos(2π * ((i - center) * kpixel * u))
+        _outside_field_window(u, halfwidth) ? zero.(wave) : wave
+    end
+    return last.(waves), first.(waves)
+end
+
+# Field [y, x] at every point of the grid. The pupil [ky, kx] holds its axial phase and the
+# area of a sample, and is zero outside its aperture.
+function _grid_field(pupil, waves_x, waves_y)
+    strips = _transpose_product((real.(pupil), imag.(pupil)), waves_y)    # [kx, y]
+    return complex.(_transpose_product(strips, waves_x)...)
+end
+
+# transpose(a) * b
+function _transpose_product((ar, ai), (br, bi))
+    T = promote_type(eltype(ar), eltype(br))
+    re, im = (Matrix{T}(undef, size(ar, 2), size(br, 2)) for _ in 1:2)
+    for j in axes(br, 2), i in axes(ar, 2)
+        r = s = zero(T)
+        @inbounds @simd for n in axes(ar, 1)
+            r += ar[n, i] * br[n, j] - ai[n, i] * bi[n, j]
+            s += ar[n, i] * bi[n, j] + ai[n, i] * br[n, j]
+        end
+        re[i, j], im[i, j] = r, s
+    end
+    return re, im
 end

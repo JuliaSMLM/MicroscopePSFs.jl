@@ -235,6 +235,42 @@ end
 amplitude(p::FourPiPSF, x::Real, y::Real, z::Real) =
     _single_dipole_amplitude(dipole_fields(p, x, y, z), Val(_n_components(p)))
 
+# --- Evaluation on a grid of points: each wrapper as it is at one point ---
+
+_separates(p::PlanePSF, z::Real) = _separates(p.psf, z)
+_separates(::Union{AnalyzerPSF,FourPiPSF}, ::Real) = true
+_lateral_limits(p::Union{PlanePSF,AnalyzerPSF}) = _lateral_limits(p.psf)
+_lateral_limits(p::FourPiPSF) = map(_lateral_limits(p.top), _lateral_limits(p.bottom)) do a, b
+    min(a[1], b[1]), max(a[2], b[2])
+end
+
+_separable_grid(f, p::PlanePSF, xs, ys, z::Real) =
+    _separable_grid(f, p.psf, xs, ys, _float_coordinate(z) + p.dz)
+_dipole_field_grids(p::PlanePSF, xs, ys, z::Real) =
+    _dipole_field_grids(p.psf, xs, ys, _float_coordinate(z) + p.dz)
+function _dipole_field_grids(p::AnalyzerPSF, xs, ys, z::Real)
+    fields = _dipole_field_grids(p.psf, xs, ys, z)
+    for E in fields
+        E[:, :, 3 - p.component] .= 0
+    end
+    return fields
+end
+function _dipole_field_grids(p::FourPiPSF, xs, ys, z::Real)
+    z = _float_coordinate(z)
+    Et = _dipole_field_grids(p.top, xs, ys, z)
+    Eb = _dipole_field_grids(p.bottom, xs, ys, -z)
+    s = _mirror_signs(p.bottom)
+    return [(a .+ cis(p.phase) .* sign .* b) ./ sqrt(2) for (a, b, sign) in zip(Et, Eb, s)]
+end
+
+const _FieldPSF = Union{ScalarPSF,VectorPSF,AnalyzerPSF,FourPiPSF}
+_separable_grid(::typeof(_intensity), p::_FieldPSF, xs, ys, z::Real) =
+    sum(E -> dropdims(sum(abs2, E; dims=3); dims=3), _dipole_field_grids(p, xs, ys, z))
+function _separable_grid(::typeof(amplitude), p::_FieldPSF, xs, ys, z::Real)
+    E = _single_dipole_field(_dipole_field_grids(p, xs, ys, z))
+    return _n_components(p) == 1 ? dropdims(E; dims=3) : E
+end
+
 _n_dipoles(p::VectorPSF) = length(p.vector_pupils)
 _n_dipoles(p::Union{PlanePSF,AnalyzerPSF}) = _n_dipoles(p.psf)
 _n_dipoles(p::FourPiPSF) = _n_dipoles(p.top)
@@ -262,7 +298,8 @@ Integrate wrapper field amplitudes while preserving vector polarization componen
 - `support`: Scalar wrappers retain the generic support options. Vector wrappers
   require `Inf`, as for `VectorPSF` integration without a support keyword.
 - `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size).
-- `threaded`: Enable threaded integration (default true).
+- `threaded`: Used only by a `PlanePSF` over a PSF type of your own; the others compute an
+  image on one thread.
 
 # Returns
 A complex `[y, x, pol]` array for vector fields, with components `Ex` and `Ey`.

@@ -101,6 +101,18 @@ pixels = integrate_pixels(psf, camera, emitter, threaded=false)
 
 Most automatic differentiation frameworks don't support multithreading, so the `threaded` parameter allows toggling this feature when needed.
 
+Time for one image of 20 by 20 pixels of 0.1 μm, on one thread of a desktop computer (AMD Ryzen 9
+5950X), with NA 1.4, wavelength 0.6 μm and the default pupil grid of 128:
+
+| Model | Time |
+|:------|:-----|
+| `GaussianPSF` | 0.003 ms |
+| `SplinePSF`, steps of 0.05 and 0.1 μm | 0.012 ms |
+| `AiryPSF` | 0.2 ms |
+| `ScalarPSF` | 1.3 ms |
+| `VectorPSF`, fixed dipole | 2.2 ms |
+| `VectorPSF`, rotating dipole | 3.5 ms |
+
 ## Visual Comparison
 
 Below is a comparison of the different PSF models using the same physical parameters:

@@ -90,6 +90,7 @@ include("interfaces.jl")
 include("utils.jl")
 
 include("integration/integration_core.jl")
+include("integration/grid.jl")
 include("integration/integration_single.jl")
 include("integration/integration_multi.jl")
 

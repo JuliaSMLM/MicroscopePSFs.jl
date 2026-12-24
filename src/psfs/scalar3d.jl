@@ -29,8 +29,7 @@ and refuses one whose energy is not 1.
   `L = (grid_size - 1) * λ / (2nₐ)` in microns uses the actual pupil grid size.
   A larger `grid_size` widens the field. For NA 1.4 and λ 0.6 microns, grid 128
   gives `L/2 ≈ 13.61` microns.
-  Grid 128 takes about four times the evaluation time of grid 64. See the
-  ScalarPSF guide for the optics, accuracy, and tabulation measurements.
+  See the ScalarPSF guide for the accuracy and time of both grids 64 and 128.
 
 # Returns
 - `ScalarPSF`: 3D PSF with scalar diffraction model
@@ -121,6 +120,29 @@ end
 # Generic pixel integration handles z-coordinates for scalar PSFs.
 
 dipole_fields(psf::ScalarPSF, x::Real, y::Real, z::Real) = [[amplitude(psf, x, y, z)]]
+
+# --- Evaluation on a grid of points ---
+
+_separates(::ScalarPSF, ::Real) = true
+_lateral_limits(psf::ScalarPSF) = _window_limits(psf.pupil)
+
+# `dipole_fields` at every point of a grid: one array [y, x, component] per dipole.
+function _dipole_field_grids(psf::ScalarPSF{T}, xs, ys, z::Real) where {T}
+    p = psf.pupil
+    _check_scalar_defocus(p, z)
+    kpixel, halfwidth, k₀² = kpixelsize(p), _alias_free_halfwidth(p), k₀(p)^2
+    pupil = map(CartesianIndices(p.field)) do I
+        _, _, kr2, inside = _pupil_sample(p, I[2], I[1])
+        phase = cis(2π * z * sqrt(complex(k₀² - kr2)))
+        inside ? p.field[I] * phase * kpixel^2 : zero(phase)
+    end
+    waves(coordinates) = _lateral_waves(coordinates, size(pupil, 1), kpixel, halfwidth)
+    E = _grid_field(pupil, waves(xs), waves(ys))
+    # The element type `amplitude` has at one point.
+    X = promote_type(eltype(xs), eltype(ys), typeof(z))
+    R = T === X === Float32 ? Float32 : promote_type(Float64, T, X)
+    return [convert(Array{Complex{R},3}, reshape(E, size(E)..., 1))]
+end
 
 function Base.show(io::IO, psf::ScalarPSF)
     print(io, "ScalarPSF(NA=$(psf.nₐ), λ=$(psf.λ)μm, n=$(psf.n))")

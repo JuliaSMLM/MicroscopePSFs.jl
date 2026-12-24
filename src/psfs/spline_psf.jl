@@ -13,11 +13,7 @@ function _sample_psf_3d(psf::AbstractPSF, x_range::AbstractRange, y_range::Abstr
     # Sample the PSF on the grid
     psf_stack = Array{Float64}(undef, length(y_range), length(x_range), length(z_range))
     for (iz, z) in enumerate(z_range)
-        for (ix, x) in enumerate(x_range)
-            for (iy, y) in enumerate(y_range)
-                psf_stack[iy, ix, iz] = psf(x, y, z)
-            end
-        end
+        _fill_plane!(view(psf_stack, :, :, iz), _psf_grid(_intensity, psf, x_range, y_range, z))
     end
     
     # Return the raw samples without normalization
@@ -33,14 +29,18 @@ Returns an array with dimensions [y, x] containing raw PSF values.
 function _sample_psf_2d(psf::AbstractPSF, x_range::AbstractRange, y_range::AbstractRange)
     # Sample the PSF on the grid
     psf_stack = Array{Float64}(undef, length(y_range), length(x_range))
-    for (ix, x) in enumerate(x_range)
-        for (iy, y) in enumerate(y_range)
-            psf_stack[iy, ix] = supports_3d(psf) ? psf(x, y, 0.0) : psf(x, y)
-        end
-    end
+    z = supports_3d(psf) ? (0.0,) : ()
+    _fill_plane!(psf_stack, _psf_grid(_intensity, psf, x_range, y_range, z...))
     
     # Return the raw samples without normalization
     return psf_stack
+end
+
+function _fill_plane!(plane, grid)
+    for i in axes(plane, 2)
+        plane[:, i] .= _column(grid, i)
+    end
+    return plane
 end
 
 # --- Light held by a table ---
@@ -446,6 +446,118 @@ function (psf::SplinePSF)(x::Real, y::Real)
     end
 end
 
+# --- Evaluation on a grid of points ---
+
+# A table made by the constructors above: one kind of B-spline along every axis.
+const _BSplineTable{N} = ScaledInterpolation{
+    <:Any,N,<:Interpolations.BSplineInterpolation{<:Any,N,<:Any,<:BSpline}}
+
+_separates(::SplinePSF{<:Any,<:_BSplineTable{2}}) = true
+_separates(::SplinePSF{<:Any,<:_BSplineTable{3}}) = true
+_separates(::SplinePSF{<:Any,<:_BSplineTable{3}}, ::Real) = true
+_lateral_limits(psf::SplinePSF) = (psf.x_min, psf.x_max), (psf.y_min, psf.y_max)
+
+# A table is a sum over B-spline coefficients c[l, k, m] with weights v(y)[l] v(x)[k] v(z)[m],
+# L along each axis. Summed over m and l first, a coefficient column k gives one strip along y,
+# which all points that touch column k share: a point then takes L products, not L^3. The L
+# columns a point touches are consecutive, so the last L strips are all that is kept.
+struct _SplineGrid{T,L,V,X,Y,Z,C}
+    coefs::C
+    x::Vector{X}                # the columns every x touches, with their weights
+    y::Vector{Y}
+    z::Z
+    rows::UnitRange{Int}        # coefficient rows that any y touches
+    dark_x::Vector{Bool}        # points outside the table, where the PSF is zero
+    dark_y::Vector{Int}
+    plane::Vector{V}            # coefficient column k summed over z, [row]
+    strips::NTuple{L,Vector{V}} # and over y, [y]
+    held::Vector{Int}           # the k of every strip
+    values::Vector{T}
+end
+Base.eltype(::_SplineGrid{T}) where {T} = T
+
+# Coefficients a coordinate touches along axis d and their weights, as Interpolations takes
+# them when it evaluates one point.
+function _axis_weights(spline, d, coordinates)
+    nodes, flag, range = axes(spline, d), Interpolations.itpflag(spline), spline.ranges[d]
+    return map(coordinates) do u
+        t = clamp(Interpolations.coordlookup(range, u), first(nodes), last(nodes))
+        only(Interpolations.weightedindexes(
+            (Interpolations.value_weights,), (flag,), (nodes,), (t,)))
+    end
+end
+
+function _separable_grid(::typeof(_intensity), psf::SplinePSF, xs, ys, z::Vararg{Real})
+    spline = psf.spline
+    # A 3D table asked for a point without z gives its plane at z = 0.
+    depth = ndims(spline) == 3 && isempty(z) ? (0.0,) : z
+    dark = any(z -> z < psf.z_min || z > psf.z_max, depth)
+    return _spline_grid(Interpolations.coefficients(spline),
+        _axis_weights(spline, 2, xs), _axis_weights(spline, 1, ys),
+        isempty(depth) ? nothing : only(_axis_weights(spline, 3, depth)),
+        [dark || x < psf.x_min || x > psf.x_max for x in xs],
+        [j for (j, y) in enumerate(ys) if y < psf.y_min || y > psf.y_max])
+end
+
+function _spline_grid(coefs, x::Vector{<:Interpolations.WeightedAdjIndex{L}}, y, z,
+        dark_x, dark_y) where {L}
+    rows = minimum(w -> first(_touched(w)), y):maximum(w -> last(_touched(w)), y)
+    V = promote_type(eltype(coefs), _weight_type(y), isnothing(z) ? Bool : _weight_type((z,)))
+    T = promote_type(V, _weight_type(x))
+    strips = ntuple(_ -> Vector{V}(undef, length(y)), Val(L))
+    return _SplineGrid{T,L,V,eltype(x),eltype(y),typeof(z),typeof(coefs)}(
+        coefs, x, y, z, rows, dark_x, dark_y, Vector{V}(undef, length(rows)), strips,
+        fill(first(axes(coefs, 2)) - 1, L), Vector{T}(undef, length(y)))
+end
+
+const _touched, _weights = Interpolations.indextuple, Interpolations.weights
+_weight_type(indexes) = eltype(_weights(first(indexes)))
+
+function _column(grid::_SplineGrid{T,L}, i) where {T,L}
+    grid.dark_x[i] && return fill!(grid.values, zero(T))
+    columns, weights = _touched(grid.x[i]), _weights(grid.x[i])
+    slots = mod1.(columns, L)    # all different, for consecutive columns
+    for (k, slot) in zip(columns, slots)
+        grid.held[slot] == k || _load_strip!(grid, k, slot)
+    end
+    strips = map(slot -> grid.strips[slot], slots)
+    @inbounds @simd for r in eachindex(grid.values)
+        grid.values[r] = _nonnegative(_weighted_sum(weights, strips, r))
+    end
+    grid.values[grid.dark_y] .= zero(T)
+    return grid.values
+end
+
+# In the order Interpolations sums them.
+@inline _weighted_sum(weights, vectors, r) =
+    sum(map((w, v) -> @inbounds(w * v[r]), weights, vectors))
+
+function _load_strip!(grid::_SplineGrid, k, slot)
+    coefs, rows, plane, strip = grid.coefs, grid.rows, grid.plane, grid.strips[slot]
+    if isnothing(grid.z)
+        plane .= view(coefs, rows, k)
+    else
+        weights = _weights(grid.z)
+        slices = map(m -> view(coefs, rows, k, m), _touched(grid.z))
+        @inbounds @simd for r in eachindex(plane)
+            plane[r] = _weighted_sum(weights, slices, r)
+        end
+    end
+    @inbounds for r in eachindex(strip)
+        w = grid.y[r]
+        strip[r] = sum(map(_touched(w), _weights(w)) do l, v
+            @inbounds v * plane[l - first(rows) + 1]
+        end)
+    end
+    grid.held[slot] = k
+    return nothing
+end
+
+function _separable_grid(::typeof(amplitude), psf::SplinePSF, xs, ys, z::Vararg{Real})
+    grid = _separable_grid(_intensity, psf, xs, ys, z...)
+    return stack(i -> sqrt.(complex.(_column(grid, i))), eachindex(xs))
+end
+
 # --- Amplitude functions ---
 
 """
@@ -533,7 +645,7 @@ Integrate PSF over camera pixels using interpolation.
   - If Real: radius in microns around emitter
   - If Tuple: explicit (x_min, x_max, y_min, y_max) in microns
 - `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
-- `threaded`: Whether to use multi-threading for integration (default: true)
+- `threaded`: Not used: an image from this PSF is computed on one thread
 
 # Returns
 - Array of integrated PSF intensities with dimensions [ny, nx]
@@ -588,7 +700,7 @@ Integrate PSF amplitude (complex) over camera pixels.
   - If Real: radius in microns around emitter
   - If Tuple: explicit (x_min, x_max, y_min, y_max) in microns
 - `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
-- `threaded`: Whether to use multi-threading for integration (default: true)
+- `threaded`: Not used: an image from this PSF is computed on one thread
 
 # Returns
 - Array of integrated PSF complex amplitudes with dimensions [ny, nx]
