@@ -3,7 +3,7 @@
 Changes a caller has to act on. Full notes for every version are on the
 [releases page](https://github.com/JuliaSMLM/MicroscopePSFs.jl/releases).
 
-## [Unreleased]
+## [0.5.8] - 2026-12-25
 
 Comparisons are with 0.5.7, at NA 1.4 and wavelength 0.6 μm.
 

@@ -233,8 +233,8 @@
             @test isfinite(ScalarPSF(na, 0.6, 1.33, pupil)(0.0, 0.0, 0.0))
         end
         changelog = read(joinpath(root, "CHANGELOG.md"), String)
-        unreleased = first(split(split(changelog, "## [Unreleased]")[2], "## [0.5.7]"))
-        @test occursin("NA above the medium index", unreleased)
+        since_057 = first(split(changelog, "## [0.5.7]"))
+        @test occursin("NA above the medium index", since_057)
     end
 
     @testset "Follow-up 3: scalar docstring aberration example" begin
