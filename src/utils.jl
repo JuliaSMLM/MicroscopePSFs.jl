@@ -15,19 +15,28 @@ end
 """
     get_pixel_size(camera::AbstractCamera)
 
-Get the pixel size from camera geometry.
+Get the pixel size from camera geometry: the span of the edges over the number of pixels.
 Assumes uniform pixel size and square pixels.
 
 Returns the pixel size in physical units (typically microns).
 
 # Throws
-- AssertionError if pixels are not square
+- AssertionError if pixels are not square: the sizes in x and y differ by more than 1 part in 10⁶
+  and more than edges in single precision are rounded
 """
 function get_pixel_size(camera::AbstractCamera)
-    dx = camera.pixel_edges_x[2] - camera.pixel_edges_x[1]
-    dy = camera.pixel_edges_y[2] - camera.pixel_edges_y[1]
-    @assert abs(dx - dy) < 1e-10 "Non-square pixels not currently supported"
+    dx, x_rounding = _pixel_pitch(camera.pixel_edges_x)
+    dy, y_rounding = _pixel_pitch(camera.pixel_edges_y)
+    @assert abs(dx - dy) <= 1e-6 * abs(dx) + x_rounding + y_rounding "Non-square pixels not currently supported"
     return dx
+end
+
+# Pixel size along one axis, and how far the rounding of its two end edges can move it. Edges
+# stored in double precision may have been computed in single.
+function _pixel_pitch(edges)
+    n = length(edges) - 1
+    rounding = sum(edge -> eps(Float32(_primal(edge))), (first(edges), last(edges)))
+    return (last(edges) - first(edges)) / n, rounding / n
 end
 
 """

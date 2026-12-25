@@ -84,6 +84,64 @@ end
         end
     end
 
+    @testset "A table measures how fast it varies" begin
+        points(psf, width) = M._points_per_axis(nothing, psf, width)
+        function off(psf, width, z...)
+            n = 2round(Int, 1.2 / width)
+            edges, at = (0:n) .* width, n * width / 2
+            emitter = isempty(z) ? Emitter2D(at + 0.031, at - 0.02, 1.0) :
+                Emitter3D(at + 0.031, at - 0.02, z..., 1.0)
+            return worst(integrate_pixels(psf, edges, edges, emitter),
+                integrate_pixels(psf, edges, edges, emitter; sampling = 32))
+        end
+        across = -2.0:0.05:2.0
+        # A narrow spot and coarse pixels: a fixed 0.35 μm for λ/NA left 0.9 percent here.
+        narrow = SplinePSF(GaussianPSF(0.05), -1.0:0.03:1.0, -1.0:0.03:1.0)
+        # Out of focus the slope is small and the rings are still fine.
+        defocused = SplinePSF(ScalarPSF(1.4, 0.6, 1.518; grid_size = 64), across, across, 0.8:0.1:1.2)
+        for width in (0.1, 0.16, 0.25, 0.4)
+            @test off(narrow, width) < 1.5e-3
+            @test off(defocused, width, 1.0) < 1.0e-3
+        end
+        # Neither the unit, a constant background nor the end of the table changes the points; a
+        # low NA needs fewer.
+        airy = [AiryPSF(1.4, 0.6)(x, y) for y in across, x in across]
+        made = SplinePSF(airy, across, across)
+        for width in (0.1, 0.16, 0.25, 0.4)
+            for unit in (1.0e-3, 0.7, 1024.0, 1.0e3)
+                scaled = SplinePSF(airy ./ unit^2, unit .* across, unit .* across)
+                @test points(scaled, unit * width) == points(made, width)
+            end
+            offset = SplinePSF(airy .+ 0.03, across, across)
+            @test points(offset, width) == points(made, width)
+            @test points(SplinePSF(AiryPSF(0.3, 0.6), across, across), width) == 3
+        end
+        # Along the axis that varies faster, and for tables with nothing to measure.
+        ridge = SplinePSF([GaussianPSF(0.08)(x, y / 4) / 4 for y in across, x in across], across, across)
+        @test ridge.lateral_scale ≈ SplinePSF(GaussianPSF(0.08), across, across).lateral_scale rtol = 0.05
+        @test points(SplinePSF(fill(1 / 16, 81, 81), across, across), 0.25) == 3
+        @test points(SplinePSF(fill(0.25, 2, 2), 0.0:2.0:2.0, 0.0:2.0:2.0; order = 1), 0.25) == 3
+    end
+
+    @testset "Square pixels are square in any unit" begin
+        # The edges of a crop are rounded by more than 1e-10 μm in single precision.
+        for unit in (1.0f0, 1.0f3, 1.0f-3)
+            whole = IdealCamera(1024, 1024, 0.1f0 * unit)
+            crop(i, j, n) = IdealCamera(whole.pixel_edges_x[i:(i + n)], whole.pixel_edges_y[j:(j + n)])
+            for (i, j) in ((1, 1), (301, 701), (1, 501), (960, 3)), n in (1, 7, 64)
+                @test get_pixel_size(crop(i, j, n)) ≈ 0.1f0 * unit rtol = 2.0e-4
+                @test get_pixel_size(crop(i, j, n)) isa Float32
+            end
+            @test get_pixel_size(whole) == 0.1f0 * unit
+        end
+        for unit in (1.0, 1.0e3, 1.0e-3, 1.0e-6)
+            @test get_pixel_size(IdealCamera(64, 64, 0.1unit)) ≈ 0.1unit rtol = 1.0e-14
+            @test_throws AssertionError get_pixel_size(IdealCamera(64, 64, (0.1unit, 0.10005unit)))
+        end
+        @test get_pixel_size(IdealCamera(collect(0:4), collect(0:8))) == 1
+        @test get_pixel_size(IdealCamera(collect(0:4) .// 10, collect(0:8) .// 10)) == 1 // 10
+    end
+
     @testset "Too few points for the pixel warns" begin
         image(width; sampling) = integrate_pixels(
             AiryPSF(1.4, 0.6), [0.0, width], [0.0, width], Emitter2D(0.0, 0.0, 1.0); sampling
@@ -464,7 +522,9 @@ end
         density = [GaussianPSF(0.13)(x, y) for y in across, x in across]
         table(unit) = SplinePSF(density ./ unit^2, unit .* across, unit .* across)
         nanometers = @test_logs image(table(1000.0), 1000.0, 0.0)
-        @test nanometers ≈ image(table(1.0), 1.0, 0.0) rtol = 1.0e-3
+        @test nanometers ≈ image(table(1.0), 1.0, 0.0) rtol = 1.0e-10
+        millimeters = @test_logs image(table(0.001), 0.001, 0.0)
+        @test millimeters ≈ image(table(1.0), 1.0, 0.0) rtol = 1.0e-10
         # Said once for every length, so that one right use does not hide a wrong one.
         shown = IOBuffer()
         Base.CoreLogging.with_logger(Base.CoreLogging.SimpleLogger(shown)) do

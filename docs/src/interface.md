@@ -62,7 +62,7 @@ All integration functions accept these optional parameters:
 2. **Points per pixel** (`sampling`): A pixel value is the PSF integrated over the pixel, by a
    Gauss-Legendre rule with `sampling` points per axis. By default the number follows from the
    pixel size and λ/NA: 3 points up to a pixel of 0.4 λ/NA, and more for coarser pixels. A
-   `SplinePSF` does not know its optics, and 0.35 μm stands for λ/NA.
+   `SplinePSF` does not know its optics, and measures on its samples how fast it varies.
    ```julia
    # Fewer points are faster and less accurate
    pixels = integrate_pixels(psf, camera, emitter, sampling=2)

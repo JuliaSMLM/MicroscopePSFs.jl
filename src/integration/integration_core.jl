@@ -111,15 +111,12 @@ function _gauss_rule(n::Integer)
     return n <= length(_GAUSS_LEGENDRE) ? _GAUSS_LEGENDRE[n] : _gauss_legendre(n)
 end
 
-# Lateral length that sets how fast an intensity can vary, in microns: λ/NA for a pupil
-# model, whose intensity holds no spatial frequency above 2NA/λ. A spline table does not
-# know its optics, so it gets λ/NA at high NA, or two of its steps where that is longer: it
-# holds nothing finer, and a table in nanometers then gets as many points as one in microns.
+# Lateral length that sets how fast an intensity can vary: λ/NA for a pupil model, whose
+# intensity holds no spatial frequency above 2NA/λ. A spline table does not know its optics,
+# and measures the length on its samples.
 _lateral_scale(::AbstractPSF) = Inf
 _lateral_scale(psf::Union{AiryPSF,ScalarPSF,VectorPSF}) = psf.λ / psf.nₐ
-_lateral_scale(psf::SplinePSF) = max(0.35,
-    2 * (psf.x_max - psf.x_min) / (size(psf.spline, 2) - 1),
-    2 * (psf.y_max - psf.y_min) / (size(psf.spline, 1) - 1))
+_lateral_scale(psf::SplinePSF) = psf.lateral_scale
 
 # Points per axis that integrate a PSF over a pixel to about 0.1 percent of the brightest
 # pixel. The error of the rule depends only on the pixel width in units of λ/NA.

@@ -11,7 +11,8 @@ Comparisons are with 0.5.7, at NA 1.4 and wavelength 0.6 μm.
   default image was off by up to 4 percent of its brightest pixel for 0.10 μm pixels and up to 8 percent for
   0.16 μm, and widths and photon counts fitted with these models change with it.
 - `sampling` counts Gauss-Legendre points per axis, where it counted equally spaced ones, and its default
-  follows from the pixel size and λ/NA (at least 3; it was 2). Leave it out: an explicit `sampling=2` is better
+  follows from the pixel size and λ/NA, or for a `SplinePSF` from how fast its samples vary (at least 3; it
+  was 2). Leave it out: an explicit `sampling=2` is better
   than before for small pixels and worse for coarse ones, from about 0.27 μm for an Airy PSF and 0.22 μm for a z
   dipole, where the total light goes wrong too. `integrate_pixels` warns. `sampling=1` is still the pixel center,
   but for a `GaussianPSF`, whose pixels are exact for any `sampling`.

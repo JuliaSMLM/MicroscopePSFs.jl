@@ -74,8 +74,9 @@ The PSFs are checked over this range:
 | Photons per emitter | up to 10¹² |
 
 A wavelength or a Gaussian σ outside its range warns: a length given in nanometers falls there. A PSF
-scales with its lengths, so an image is right in another unit when every length is in it: wavelength or σ,
-pixel edges, emitter positions and the ranges of a table.
+scales with its lengths, so an image is also right in nanometers or millimeters when every length is in
+that unit: wavelength or σ, pixel edges, emitter positions, and the ranges and samples of a table, which
+are density per unit of area.
 
 Inside the ranges, every PSF gives finite, non-negative intensities for `Float32`, `Float64` and
 integer inputs and any mix of them.
