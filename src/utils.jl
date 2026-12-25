@@ -15,29 +15,31 @@ end
 """
     get_pixel_size(camera::AbstractCamera)
 
-Get the pixel size from camera geometry: the span of the edges over the number of pixels.
+Get the pixel size from camera geometry.
 Assumes uniform pixel size and square pixels.
 
 Returns the pixel size in physical units (typically microns).
 
 # Throws
-- AssertionError if pixels are not square: the sizes in x and y differ by more than 1 part in 10⁶
-  and more than edges in single precision are rounded
+- AssertionError if pixels are not square: the first pixel is wider in x than in y, or in y than
+  in x, by more than 1 part in 10⁶ and more than the rounding of its edges
 """
 function get_pixel_size(camera::AbstractCamera)
-    dx, x_rounding = _pixel_pitch(camera.pixel_edges_x)
-    dy, y_rounding = _pixel_pitch(camera.pixel_edges_y)
-    @assert abs(dx - dy) <= 1e-6 * abs(dx) + x_rounding + y_rounding "Non-square pixels not currently supported"
+    x, y = camera.pixel_edges_x, camera.pixel_edges_y
+    dx, dy = _width(x[1], x[2]), _width(y[1], y[2])
+    rounding = _edge_rounding(map(_primal, (x[1], x[2], y[1], y[2])))
+    @assert abs(dx - dy) <= 1e-6 * abs(dx) + rounding "Non-square pixels not currently supported"
     return dx
 end
+_width(a, b) = b - a
+_width(a::Integer, b::Integer) = Int(b) - Int(a)    # a narrow integer would wrap
 
-# Pixel size along one axis, and how far the rounding of its two end edges can move it. Edges
-# stored in double precision may have been computed in single.
-function _pixel_pitch(edges)
-    n = length(edges) - 1
-    rounding = sum(edge -> eps(Float32(_primal(edge))), (first(edges), last(edges)))
-    return (last(edges) - first(edges)) / n, rounding / n
-end
+# How far rounding can move a difference of these edges, which grows with their distance from the
+# origin. Double precision may hold edges computed in single, but whole numbers are taken as exact.
+_edge_rounding(edges) = sum(edge -> edge isa AbstractFloat ? Float64(eps(edge)) : 0.0, edges)
+_edge_rounding(edges::NTuple{4,Float64}) =
+    all(edge -> edge == Float32(edge), edges) && !all(isinteger, edges) ?
+    sum(edge -> Float64(eps(Float32(edge))), edges) : sum(eps, edges)
 
 """
     get_pixel_centers(camera::AbstractCamera)

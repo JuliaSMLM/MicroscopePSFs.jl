@@ -122,8 +122,8 @@ All-Float32 ScalarPSF, AiryPSF, and GaussianPSF inputs produce Float32 values.
 SplinePSF evaluation returns NaN for nonfinite coordinates.
 
 A pixel value is the PSF integrated over the pixel. `sampling` is the number of Gauss-Legendre
-points per pixel axis; the default follows from the pixel size and λ/NA, or for a `SplinePSF`
-from how fast its samples vary, and is at least 3.
+points per pixel axis; the default follows from the pixel size and λ/NA, at least 3. A
+`SplinePSF` is integrated exactly for any `sampling` but 1, the pixel center.
 Wavelengths outside 0.1 to 10 μm and Gaussian widths outside 0.01 to 10 μm warn.
 A `VectorPSF` with `nₐ > n_medium` refuses emitters below the coverslip (z < 0); use `z_stage`
 to move the focal plane. A `DipoleEmitter3D` must have the dipole of the PSF; a PSF that does not say

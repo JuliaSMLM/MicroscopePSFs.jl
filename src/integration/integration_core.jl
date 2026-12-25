@@ -112,11 +112,11 @@ function _gauss_rule(n::Integer)
 end
 
 # Lateral length that sets how fast an intensity can vary: λ/NA for a pupil model, whose
-# intensity holds no spatial frequency above 2NA/λ. A spline table does not know its optics,
-# and measures the length on its samples.
+# intensity holds no spatial frequency above 2NA/λ, and two steps for a spline table, whose
+# images are exact and take no points, but not the square root that stands for its field.
 _lateral_scale(::AbstractPSF) = Inf
 _lateral_scale(psf::Union{AiryPSF,ScalarPSF,VectorPSF}) = psf.λ / psf.nₐ
-_lateral_scale(psf::SplinePSF) = psf.lateral_scale
+_lateral_scale(psf::SplinePSF) = 2 * min(abs(step(psf.x_range)), abs(step(psf.y_range)))
 
 # Points per axis that integrate a PSF over a pixel to about 0.1 percent of the brightest
 # pixel. The error of the rule depends only on the pixel width in units of λ/NA.
@@ -126,7 +126,7 @@ function _points_needed(psf::AbstractPSF, width)
 end
 function _points_per_axis(::Nothing, psf::AbstractPSF, width)
     needed, most = _points_needed(psf, width), length(_GAUSS_LEGENDRE)
-    needed > most && @warn "Pixels $width μm wide are too coarse for $most points per axis " *
+    needed > most && !_is_table(psf) && @warn "Pixels $width μm wide are too coarse for $most points per axis " *
         "to integrate this PSF; use smaller pixels and sum them" maxlog = 1
     return Int(min(needed, most))
 end
@@ -134,11 +134,13 @@ end
 # point is left alone: it asks for the pixel center, as a stack of pixel values needs.
 function _points_per_axis(sampling::Integer, psf::AbstractPSF, width)
     needed = _points_needed(psf, width)
-    1 < sampling <= needed / 2 && @warn "sampling=$sampling is too few points for pixels " *
+    1 < sampling <= needed / 2 && !_is_table(psf) && @warn "sampling=$sampling is too few points for pixels " *
         "$(round(width; sigdigits=3)) μm wide with this PSF: pixel values are off by several " *
         "percent or more, and so is the light in the image. Omit sampling to choose enough" maxlog = 1
     return sampling
 end
+_is_table(::AbstractPSF) = false
+_is_table(::SplinePSF) = true
 # The keyword as the caller gave it, or none: a PSF type of the user's own may have an
 # `integrate_pixels!` whose `sampling` takes an integer only.
 _given(::Nothing) = (;)
@@ -377,16 +379,26 @@ function _integrate_pixels_generic!(
     threaded::Bool=true
 )
     _check_emitter(psf, emitter)
+    # An integer z becomes floating point, as the lateral coordinates do.
+    z = supports_3d(psf) && has_z_coordinate(emitter) ? (_float_coordinate(emitter.z),) : ()
+    if f === _intensity && sampling !== 1 && _has_exact_pixels(psf, z...) &&
+            _all_finite(pixel_edges_x, pixel_edges_y, emitter.x, emitter.y, z...)
+        _check_result_size(result, length(pixel_edges_x) - 1, length(pixel_edges_y) - 1)
+        return _exact_pixels!(result, psf,
+            _float_coordinates(pixel_edges_x), _float_coordinates(pixel_edges_y),
+            _float_coordinate(emitter.x), _float_coordinate(emitter.y), z...)
+    end
     points = _points_per_axis(sampling, psf,
         max(_widest_pixel(pixel_edges_x), _widest_pixel(pixel_edges_y)))
-    if supports_3d(psf) && has_z_coordinate(emitter)
-        # An integer z becomes floating point, as the lateral coordinates do.
-        return _integrate_pixels_at!(result, f, psf, pixel_edges_x, pixel_edges_y,
-            emitter.x, emitter.y, points, threaded, _float_coordinate(emitter.z))
-    end
     return _integrate_pixels_at!(result, f, psf, pixel_edges_x, pixel_edges_y,
-        emitter.x, emitter.y, points, threaded)
+        emitter.x, emitter.y, points, threaded, z...)
 end
+
+# Whether `_exact_pixels!` has a method for this PSF: a table is a sum of polynomials, whose
+# integral over a pixel needs no points.
+_has_exact_pixels(::AbstractPSF, z::Vararg{Real}) = false
+_all_finite(edges_x, edges_y, position::Vararg{Real}) =
+    all(isfinite, edges_x) && all(isfinite, edges_y) && all(isfinite, position)
 
 # On the grid of all rule points where the PSF has one, and point by point otherwise.
 function _integrate_pixels_at!(result, f, psf, pixel_edges_x, pixel_edges_y,

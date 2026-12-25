@@ -11,8 +11,7 @@ Comparisons are with 0.5.7, at NA 1.4 and wavelength 0.6 μm.
   default image was off by up to 4 percent of its brightest pixel for 0.10 μm pixels and up to 8 percent for
   0.16 μm, and widths and photon counts fitted with these models change with it.
 - `sampling` counts Gauss-Legendre points per axis, where it counted equally spaced ones, and its default
-  follows from the pixel size and λ/NA, or for a `SplinePSF` from how fast its samples vary (at least 3; it
-  was 2). Leave it out: an explicit `sampling=2` is better
+  follows from the pixel size and λ/NA (at least 3; it was 2). Leave it out: an explicit `sampling=2` is better
   than before for small pixels and worse for coarse ones, from about 0.27 μm for an Airy PSF and 0.22 μm for a z
   dipole, where the total light goes wrong too. `integrate_pixels` warns. `sampling=1` is still the pixel center,
   but for a `GaussianPSF`, whose pixels are exact for any `sampling`.
@@ -22,12 +21,15 @@ Comparisons are with 0.5.7, at NA 1.4 and wavelength 0.6 μm.
   shared it. To change the pupil of a PSF, change `psf.pupil.field`.
 - `SplinePSF`, `ScalarPSF`, `VectorPSF` and the wrappers over them compute an image on one thread, whatever
   `threaded` says; to use more threads, make different images in different tasks. On one thread, an image of 20
-  by 20 pixels takes 8 to 12 times less time from a `SplinePSF`, about 190 times less from a `ScalarPSF` and about
+  by 20 pixels takes 10 to 15 times less time from a `SplinePSF`, about 190 times less from a `ScalarPSF` and about
   1,000 times less from a `VectorPSF`. An `AiryPSF` image takes about twice the time.
 - Pupil PSFs are zero at and beyond L/2 from the emitter in either lateral coordinate,
   where L = (grid_size - 1) λ / (2 NA); images on frames wider than L change.
-- A `SplinePSF` of non-negative samples is cut off at zero where its interpolation dips below. One with negative
-  samples, such as a measured stack with its background subtracted, is interpolated as given, as before.
+- The image of a `SplinePSF` is the exact integral of its spline over every pixel, for any `sampling` but 1, and
+  for PSFs shifted by a `PlanePSF` too.
+- A `SplinePSF` of non-negative samples is cut off at zero where its interpolation dips below, and so are the
+  pixels of its images. One with negative samples, such as a measured stack with its background subtracted, is
+  interpolated as given, as before.
 - PSFs with all parameters and coordinates in `Float32` return `Float32`.
 
 Refused, where the image was not that of the inputs:

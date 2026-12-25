@@ -178,8 +178,6 @@ A point spread function (PSF) represented as a B-spline interpolation.
 - `original_grid`: Original grid data used to create the interpolation
 - `interp_order`: Interpolation order used (0=constant, 1=linear, 3=cubic)
 - `least`: Smallest value the table gives: 0, or `-Inf` for a grid that holds negative samples
-- `lateral_scale`: Length over which the samples vary, near λ/NA for a table in focus. It sets
-  how many points integrate the table over a pixel
 
 # Notes
 - Coordinates and ranges are in physical units (typically microns)
@@ -201,30 +199,11 @@ struct SplinePSF{T<:AbstractFloat, IT<:AbstractInterpolation} <: AbstractPSF
     original_grid::Array{T}
     interp_order::Int
     least::T
-    lateral_scale::T
 end
 
-# The last two fields follow from the grid.
+# The last field follows from the grid.
 (::Type{S})(spline, x_range, y_range, z_range, x_min, x_max, y_min, y_max, z_min, z_max,
         original_grid, interp_order) where {S<:SplinePSF} =
     S(spline, x_range, y_range, z_range, x_min, x_max, y_min, y_max, z_min, z_max,
-        original_grid, interp_order, eltype(original_grid)(any(<(0), original_grid) ? -Inf : 0),
-        eltype(original_grid)(_sampled_scale(original_grid, step(x_range), step(y_range))))
-
-# Slope over curvature, both root mean square over the samples, along the axis where that is
-# shorter. The factor puts it a little below λ/NA for an Airy pattern. A constant background
-# has neither slope nor curvature, and an image out of focus keeps the curvature of its rings.
-_sampled_scale(grid, x_step, y_step) =
-    4.6 * min(_slope_over_curvature(grid, 1) * abs(y_step), _slope_over_curvature(grid, 2) * abs(x_step))
-function _slope_over_curvature(grid, d)
-    planes = reshape(grid, size(grid, 1), size(grid, 2), :)
-    i₊, j₊ = d == 1 ? (1, 0) : (0, 1)
-    slope = curvature = 0.0
-    for k in axes(planes, 3), j in 1:(size(planes, 2) - 2j₊), i in 1:(size(planes, 1) - 2i₊)
-        a, b, c = planes[i, j, k], planes[i + i₊, j + j₊, k], planes[i + 2i₊, j + 2j₊, k]
-        slope += ((b - a)^2 + (c - b)^2) / 2
-        curvature += (c - 2b + a)^2
-    end
-    return iszero(curvature) ? Inf : sqrt(slope / curvature)
-end
+        original_grid, interp_order, float(eltype(original_grid))(any(<(0), original_grid) ? -Inf : 0))
 

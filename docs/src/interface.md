@@ -62,7 +62,7 @@ All integration functions accept these optional parameters:
 2. **Points per pixel** (`sampling`): A pixel value is the PSF integrated over the pixel, by a
    Gauss-Legendre rule with `sampling` points per axis. By default the number follows from the
    pixel size and λ/NA: 3 points up to a pixel of 0.4 λ/NA, and more for coarser pixels. A
-   `SplinePSF` does not know its optics, and measures on its samples how fast it varies.
+   `GaussianPSF` and a `SplinePSF` are integrated exactly instead.
    ```julia
    # Fewer points are faster and less accurate
    pixels = integrate_pixels(psf, camera, emitter, sampling=2)
@@ -82,8 +82,8 @@ All integration functions accept these optional parameters:
    `sampling` is above 1 and at most half of what the default would use.
 
    `sampling=1` is the value at the pixel center times the pixel area; it is right only for a
-   [`SplinePSF`](psfs/splinepsf.md) made from pixel values. A `GaussianPSF` is integrated exactly
-   whatever the number. More points take more time; for an `AiryPSF` the time grows with their square.
+   [`SplinePSF`](psfs/splinepsf.md) made from pixel values. Any other number changes nothing for a
+   `SplinePSF`, and no number does for a `GaussianPSF`. More points take more time; for an `AiryPSF` the time grows with their square.
 
 3. **Threading** (`threaded`): Controls parallelization
    ```julia

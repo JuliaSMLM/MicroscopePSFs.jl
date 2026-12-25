@@ -76,7 +76,8 @@ The PSFs are checked over this range:
 A wavelength or a Gaussian σ outside its range warns: a length given in nanometers falls there. A PSF
 scales with its lengths, so an image is also right in nanometers or millimeters when every length is in
 that unit: wavelength or σ, pixel edges, emitter positions, and the ranges and samples of a table, which
-are density per unit of area.
+are density per unit of area. A depth counts as on the coverslip to 10⁻⁶ of the unit below it: 1 pm in
+micrometers, 1 nm in millimeters.
 
 Inside the ranges, every PSF gives finite, non-negative intensities for `Float32`, `Float64` and
 integer inputs and any mix of them.

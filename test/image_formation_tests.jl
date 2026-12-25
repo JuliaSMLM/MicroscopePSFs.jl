@@ -53,13 +53,11 @@ end
             )
             @test worst(image, fine_image(f, edges, 1.4width, 1.7width; n = 40)) < 2.0e-3
         end
-        # The step of a table says nothing about the optics: the points do not follow it.
         for lateral_step in (0.02, 0.05, 0.1), width in (0.1, 0.3)
             spline = SplinePSF(airy; lateral_step)
             edges = collect(0:5) .* width
             image = integrate_pixels(spline, edges, edges, Emitter2D(2.4width, 2.7width, 1.0))
             @test worst(image, fine_image(spline, edges, 2.4width, 2.7width)) < 3.0e-3
-            @test M._points_per_axis(nothing, spline, width) == (width == 0.1 ? 3 : 5)
         end
         @test_logs (:warn, r"too coarse for 32 points") match_mode = :any integrate_pixels(
             airy, [0.0, 5.0], [0.0, 5.0], Emitter2D(1.0, 1.0, 1.0)
@@ -84,62 +82,128 @@ end
         end
     end
 
-    @testset "A table measures how fast it varies" begin
-        points(psf, width) = M._points_per_axis(nothing, psf, width)
-        function off(psf, width, z...)
-            n = 2round(Int, 1.2 / width)
-            edges, at = (0:n) .* width, n * width / 2
-            emitter = isempty(z) ? Emitter2D(at + 0.031, at - 0.02, 1.0) :
-                Emitter3D(at + 0.031, at - 0.02, z..., 1.0)
-            return worst(integrate_pixels(psf, edges, edges, emitter),
-                integrate_pixels(psf, edges, edges, emitter; sampling = 32))
+    @testset "An image of a table is its exact integral" begin
+        # Brute force: every pixel cut where the pieces of the spline meet and at the ends of
+        # the table, and four Gauss points on every part, which are exact for its polynomials.
+        points, weights = M._gauss_rule(4)
+        function parts(a, b, range, lo, hi, order)
+            joints = order == 0 ? range .+ step(range) / 2 : range
+            a, b = clamp(a, lo, hi), clamp(b, lo, hi)
+            return sort(unique([a; b; filter(u -> a < u < b, joints)]))
         end
-        across = -2.0:0.05:2.0
-        # A narrow spot and coarse pixels: a fixed 0.35 μm for λ/NA left 0.9 percent here.
-        narrow = SplinePSF(GaussianPSF(0.05), -1.0:0.03:1.0, -1.0:0.03:1.0)
-        # Out of focus the slope is small and the rings are still fine.
-        defocused = SplinePSF(ScalarPSF(1.4, 0.6, 1.518; grid_size = 64), across, across, 0.8:0.1:1.2)
-        for width in (0.1, 0.16, 0.25, 0.4)
-            @test off(narrow, width) < 1.5e-3
-            @test off(defocused, width, 1.0) < 1.0e-3
+        function brute(p, edges_x, edges_y, x₀, y₀, z...)
+            value(x, y) = p.spline(clamp(y, p.y_min, p.y_max), clamp(x, p.x_min, p.x_max), z...)
+            return [
+                begin
+                    xs = parts(a - x₀, b - x₀, p.x_range, p.x_min, p.x_max, p.interp_order)
+                    ys = parts(c - y₀, d - y₀, p.y_range, p.y_min, p.y_max, p.interp_order)
+                    sum(((xs[i], xs[i + 1], ys[j], ys[j + 1])
+                        for i in 1:(length(xs) - 1), j in 1:(length(ys) - 1)); init = 0.0) do (l, r, t, u)
+                        sum(weights[m] * weights[n] * (r - l) * (u - t) / 4 *
+                            value(l + (r - l) * (1 + points[m]) / 2, t + (u - t) * (1 + points[n]) / 2)
+                            for m in 1:4, n in 1:4)
+                    end
+                end
+                for (c, d) in zip(edges_y, edges_y[2:end]), (a, b) in zip(edges_x, edges_x[2:end])
+            ]
         end
-        # Neither the unit, a constant background nor the end of the table changes the points; a
-        # low NA needs fewer.
-        airy = [AiryPSF(1.4, 0.6)(x, y) for y in across, x in across]
-        made = SplinePSF(airy, across, across)
-        for width in (0.1, 0.16, 0.25, 0.4)
-            for unit in (1.0e-3, 0.7, 1024.0, 1.0e3)
-                scaled = SplinePSF(airy ./ unit^2, unit .* across, unit .* across)
-                @test points(scaled, unit * width) == points(made, width)
-            end
-            offset = SplinePSF(airy .+ 0.03, across, across)
-            @test points(offset, width) == points(made, width)
-            @test points(SplinePSF(AiryPSF(0.3, 0.6), across, across), width) == 3
+        # Samples of both signs, so that nothing is cut off at zero. Steps and pixels differ in x
+        # and y, no two pixels have one width, and the frame reaches past the table.
+        sample(i, j, k = 1) = sin(3i + j^2) + cos(i * k + 2j)
+        for order in (0, 1, 3), unit in (1.0, 1.0e3, 1.0e-3), width in (0.02, 0.17, 0.9)
+            x, y, z = unit .* (-0.5:0.1:0.5), unit .* (-0.6:0.15:0.6), unit .* (0.0:0.1:0.4)
+            edges_x = unit .* width .* [0.0, 1.0, 1.8, 3.1, 4.0]
+            edges_y = unit .* width .* [0.0, 0.7, 2.0, 2.9]
+            x₀, y₀ = 1.7width * unit, 1.1width * unit
+            flat = SplinePSF([sample(i, j) for j in 1:9, i in 1:11] ./ unit^2, x, y; order)
+            expected = brute(flat, edges_x, edges_y, x₀, y₀)
+            @test integrate_pixels(flat, edges_x, edges_y, Emitter2D(x₀, y₀, 1.0)) ≈ expected rtol = 1.0e-11
+            deep = SplinePSF([sample(i, j, k) for j in 1:9, i in 1:11, k in 1:5] ./ unit^2, x, y, z; order)
+            expected = brute(deep, edges_x, edges_y, x₀, y₀, 0.13unit)
+            at = Emitter3D(x₀, y₀, 0.13unit, 1.0)
+            @test integrate_pixels(deep, edges_x, edges_y, at) ≈ expected rtol = 1.0e-11
+            @test integrate_pixels(deep, edges_x, edges_y, at; sampling = 2) ≈ expected rtol = 1.0e-11
+            below = Emitter3D(x₀, y₀, 0.03unit, 1.0)
+            plane = PlanePSF(deep; dz = 0.1unit)
+            @test integrate_pixels(plane, edges_x, edges_y, below) ≈ expected rtol = 1.0e-10
         end
-        # Along the axis that varies faster, and for tables with nothing to measure.
-        ridge = SplinePSF([GaussianPSF(0.08)(x, y / 4) / 4 for y in across, x in across], across, across)
-        @test ridge.lateral_scale ≈ SplinePSF(GaussianPSF(0.08), across, across).lateral_scale rtol = 0.05
-        @test points(SplinePSF(fill(1 / 16, 81, 81), across, across), 0.25) == 3
-        @test points(SplinePSF(fill(0.25, 2, 2), 0.0:2.0:2.0, 0.0:2.0:2.0; order = 1), 0.25) == 3
+
+        # What a rule with a fixed number of points gets wrong: a table that ends or jumps inside
+        # a pixel, a narrow spot, and a sharp plane among blurred ones.
+        for unit in (1.0, 1.0e3)
+            box = SplinePSF(fill(6.25 / unit^2, 5, 5), unit .* (-0.2:0.1:0.2), unit .* (-0.2:0.1:0.2))
+            edges = unit .* [0.2, 0.4]
+            @test only(integrate_pixels(box, edges, edges, Emitter2D(0.1unit, 0.1unit, 1.0))) ≈ 0.0625
+        end
+        single = zeros(5, 5)
+        single[3, 3] = 16
+        nearest = SplinePSF(single, -0.5:0.25:0.5, -0.5:0.25:0.5; order = 0)
+        @test integrate_pixels(nearest, [0.0, 0.25], [0.0, 0.25], Emitter2D(0.0, 0.0, 1.0)) ≈ [0.25;;]
+        across = -0.6:0.015:0.6
+        planes = [k == 0 ? 0.05GaussianPSF(0.08)(x, y) : GaussianPSF(0.25)(x, y)
+            for y in across, x in across, k in -1.0:0.1:1.0]
+        sharp = SplinePSF(planes, across, across, -1.0:0.1:1.0)
+        @test only(integrate_pixels(sharp, [0.0, 1.0], [0.0, 1.0], Emitter3D(0.5, 0.5, 0.0, 1.0))) ≈
+            0.05 rtol = 1.0e-3
+
+        # A sample that is not a number spoils the pixels that touch it, and no other.
+        across = -1.0:0.05:1.0
+        spot = [GaussianPSF(0.15)(x, y) for y in across, x in across]
+        masked = copy(spot)
+        masked[1, 1] = NaN
+        edges, emitter = 0.0:0.1:2.0, Emitter2D(1.0, 1.0, 100.0)
+        whole = integrate_pixels(SplinePSF(spot, across, across; order = 1), edges, edges, emitter)
+        found = Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
+            integrate_pixels(SplinePSF(masked, across, across; order = 1), edges, edges, emitter)
+        end
+        @test findall(isnan, found) == [CartesianIndex(1, 1)]
+        @test found[2:end, 2:end] == whole[2:end, 2:end]
+
+        # One point is the pixel center, for a stack of pixel values. No pixel is negative where
+        # the samples are not, and a coordinate that is not a number spreads.
+        table = SplinePSF(spot, across, across)
+        centers = integrate_pixels(table, edges, edges, emitter; sampling = 1)
+        @test centers[8, 11] ≈ 100 * 0.1^2 * table(0.05, -0.25)
+        coarse = SplinePSF(AiryPSF(1.4, 0.6), -1.0:0.25:1.0, -1.0:0.25:1.0)
+        @test all(>=(0), integrate_pixels(coarse, edges, edges, emitter))
+        @test all(isnan, integrate_pixels(table, edges, edges, Emitter2D(NaN, 1.0, 1.0)))
     end
 
-    @testset "Square pixels are square in any unit" begin
-        # The edges of a crop are rounded by more than 1e-10 μm in single precision.
-        for unit in (1.0f0, 1.0f3, 1.0f-3)
-            whole = IdealCamera(1024, 1024, 0.1f0 * unit)
-            crop(i, j, n) = IdealCamera(whole.pixel_edges_x[i:(i + n)], whole.pixel_edges_y[j:(j + n)])
-            for (i, j) in ((1, 1), (301, 701), (1, 501), (960, 3)), n in (1, 7, 64)
-                @test get_pixel_size(crop(i, j, n)) ≈ 0.1f0 * unit rtol = 2.0e-4
-                @test get_pixel_size(crop(i, j, n)) isa Float32
+    @testset "Square pixels are square however their edges are rounded" begin
+        refused(x, y) = (@test_throws AssertionError get_pixel_size(IdealCamera(x, y)))
+        # A crop far from the origin, in single and in half precision and in another unit.
+        for whole in (IdealCamera(1024, 1024, 0.1f0), IdealCamera(1024, 1024, 1.0f2),
+                IdealCamera(1024, 1024, 1.0f-4), IdealCamera(300, 300, Float16(0.1)))
+            width = whole.pixel_edges_x[2]
+            for (i, j) in ((1, 1), (30, 270), (1, 200), (293, 3)), n in (1, 7)
+                crop = IdealCamera(whole.pixel_edges_x[i:(i + n)], whole.pixel_edges_y[j:(j + n)])
+                @test get_pixel_size(crop) ≈ width atol = 2 * eps(whole.pixel_edges_x[300])
+                @test get_pixel_size(crop) isa typeof(width)
             end
-            @test get_pixel_size(whole) == 0.1f0 * unit
         end
-        for unit in (1.0, 1.0e3, 1.0e-3, 1.0e-6)
-            @test get_pixel_size(IdealCamera(64, 64, 0.1unit)) ≈ 0.1unit rtol = 1.0e-14
-            @test_throws AssertionError get_pixel_size(IdealCamera(64, 64, (0.1unit, 0.10005unit)))
-        end
-        @test get_pixel_size(IdealCamera(collect(0:4), collect(0:8))) == 1
+        # The same edges stored in double precision after they were computed in single.
+        wide = Float64.(IdealCamera(1024, 1024, 0.1f0).pixel_edges_x)
+        @test get_pixel_size(IdealCamera(wide[301:365], wide[701:765])) ≈ 0.1 rtol = 1.0e-4
+        # Edges added up one by one, and written with three decimals, with unequal counts.
+        added(n) = accumulate(+, fill(0.1f0, n); init = 0.0f0)
+        @test get_pixel_size(IdealCamera(added(1024), added(512))) ≈ 0.1f0
+        rounded(n) = round.((0:n) .* 0.0973; digits = 3)
+        @test get_pixel_size(IdealCamera(rounded(64), rounded(48))) == 0.097
+        @test get_pixel_size(IdealCamera(64, 48, Float16(0.1))) == Float16(0.1)
+        # Whole numbers and ratios are not rounded, and a narrow integer does not wrap.
+        narrow = Int8[-100, 0, 100]
+        @test get_pixel_size(IdealCamera(narrow, Int8[0, 100])) == 100
+        @test get_pixel_size(IdealCamera(Int8[-100, 100], Int8[-100, 100])) == 200
         @test get_pixel_size(IdealCamera(collect(0:4) .// 10, collect(0:8) .// 10)) == 1 // 10
+        refused([5000000, 5000001] .// 1000, [5000000, 5000002] .// 1000)
+        refused([2^24, 2^24 + 1], [2^24, 2^24 + 2])
+        # Pixels that are not square are refused in every unit and everywhere on the chip.
+        for unit in (1.0, 1.0e3, 1.0e-3, 1.0e-6), start in (0.0, 200.0, 10000.0)
+            refused(unit .* (start .+ [0.0, 0.1]), unit .* (start .+ [0.0, 0.10005]))
+        end
+        refused(1.0e7 .+ [0.0, 100.0], 1.0e7 .+ [0.0, 101.0])
+        refused([0.0, 0.1, 0.3], [0.0, 0.15, 0.3])
+        refused([0.0, 1.0, 3.0], [0.0, 2.0, 3.0])
     end
 
     @testset "Too few points for the pixel warns" begin
@@ -281,6 +345,11 @@ end
             @test hand isa SplinePSF{T}
             @test hand(0.05, 0.1) ≈ made(0.05, 0.1)
         end
+        # A grid of whole numbers, with both signs.
+        whole = [(-1)^(i + j) for i in 1:5, j in 1:5]
+        made = SplinePSF(whole, 0.0:0.1:0.4, 0.0:0.1:0.4)
+        hand = typeof(made)(made.spline, made.x_range, made.y_range, nothing, 0.0, 0.4, 0.0, 0.4, 0.0, 0.0, whole, 3)
+        @test hand(0.1, 0.0) == made(0.1, 0.0) ≈ -1
     end
 
     @testset "A table keeps negative samples" begin
