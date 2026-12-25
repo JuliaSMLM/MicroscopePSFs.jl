@@ -669,7 +669,15 @@ function _exact_pixels!(result, psf::SplinePSF, edges_x, edges_y, x₀, y₀, z:
         ndims(spline) == 2 ? nothing : only(_axis_weights(spline, 3, depth, psf.z_min, psf.z_max)))
     return _sum_table!(result, plane, rows, wy, columns, wx, psf.least)
 end
-_span(ranges) = (lit = filter(!isempty, ranges); minimum(first, lit):maximum(last, lit))
+# From the first to the last coefficient in reach of any pixel. (Enzyme cannot take a `filter` here.)
+function _span(ranges)
+    low, high = typemax(Int), typemin(Int)
+    for touched in ranges
+        isempty(touched) && continue
+        low, high = min(low, first(touched)), max(high, last(touched))
+    end
+    return low:high
+end
 
 # The coefficients in reach, summed over depth, [row, column].
 _coefficient_plane(coefs, rows, columns, ::Nothing) = coefs[rows, columns]
@@ -697,6 +705,7 @@ function _sum_table!(result, plane, rows, wy, columns, wx, least)
     end
     image = Vector{promote_type(eltype(strips), eltype(wx))}(undef, length(rows))
     for (i, touched) in enumerate(columns)
+        isempty(touched) && continue    # dark already
         fill!(image, 0)
         for (n, k) in enumerate(touched)
             weight, column = wx[n, i], k - left
