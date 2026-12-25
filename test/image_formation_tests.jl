@@ -1,4 +1,20 @@
 # How images are formed from the optics, and inputs that used to be taken without a word.
+
+# A PSF type of the user's own, which the package knows nothing about.
+struct OwnDipolePSF <: MicroscopePSFs.Abstract3DPSF{Float64}
+    psf::VectorPSF{Float64}
+end
+(p::OwnDipolePSF)(x::Real, y::Real, z::Real) = p.psf(x, y, z)
+
+# And one that forms its own images, with the keywords the package's methods had in 0.5.7.
+struct OwnImagePSF <: MicroscopePSFs.Abstract2DPSF{Float64} end
+function MicroscopePSFs.integrate_pixels!(
+        result::AbstractMatrix{T}, ::OwnImagePSF, ::AbstractVector, ::AbstractVector,
+        ::AbstractEmitter; sampling::Integer = 2, threaded::Bool = true,
+    ) where {T <: Real}
+    return fill!(result, sampling)
+end
+
 @testset "Image formation" begin
     M = MicroscopePSFs
     # Average over n × n equally spaced points; its error falls as 1/n², so n = 120 leaves
@@ -48,6 +64,24 @@
         @test_logs (:warn, r"too coarse for 32 points") match_mode = :any integrate_pixels(
             airy, [0.0, 5.0], [0.0, 5.0], Emitter2D(1.0, 1.0, 1.0)
         )
+    end
+
+    @testset "A PSF type may form its own images" begin
+        camera, emitter = IdealCamera(3, 3, 0.1), Emitter2D(0.1, 0.1, 1.0)
+        for target in ((camera,), (camera.pixel_edges_x, camera.pixel_edges_y))
+            @test integrate_pixels(OwnImagePSF(), target..., emitter) == fill(2, 3, 3)
+            @test integrate_pixels(OwnImagePSF(), target..., [emitter]) == fill(2, 3, 3)
+            @test integrate_pixels(OwnImagePSF(), target..., emitter; sampling = 5) == fill(5, 3, 3)
+        end
+    end
+
+    @testset "Rational edges and positions" begin
+        edges = 0:1//10:16//10
+        for psf in (GaussianPSF(0.13), AiryPSF(1.4, 0.6), ScalarPSF(1.4, 0.6, 1.518; grid_size = 16))
+            image = integrate_pixels(psf, edges, edges, Emitter3D(41//50, 79//100, 3//10, 1000//1))
+            @test image ≈ integrate_pixels(
+                psf, Float64.(edges), Float64.(edges), Emitter3D(0.82, 0.79, 0.3, 1000.0))
+        end
     end
 
     @testset "Too few points for the pixel warns" begin
@@ -100,27 +134,114 @@
         @test isfinite(matched(0.0, 0.0, -0.5))
     end
 
-    @testset "An asked depth range is tabulated whole or refused" begin
+    @testset "A table images from the coverslip up" begin
         psf = VectorPSF(1.4, 0.6; grid_size = 16)
-        matched = VectorPSF(1.4, 0.6; n_medium = 1.518, n_coverslip = 1.518,
-            n_immersion = 1.518, grid_size = 16)
-        coarse = (lateral_range = 1.0, lateral_step = 0.5, axial_step = 0.2)
-        Base.CoreLogging.with_logger(Base.CoreLogging.NullLogger()) do
-            # A table cut at the coverslip would image emitters below it as dark.
-            @test_throws r"axial_range=0.8 .*from -0.8 to 0.8.*0.0:0.2:0.8" SplinePSF(
-                psf; coarse..., axial_range = 0.8
+        plane(dz) = PlanePSF(psf; dz)
+        across = -1.0:0.05:1.0
+        # Its samples may lie below the coverslip, where the PSF itself refuses a depth. They make
+        # it as accurate just above the coverslip as elsewhere, and are not imaged.
+        for (source, coverslip, table) in (
+                (psf, 0.0, SplinePSF(psf; lateral_range = 1.0)),
+                (psf, 0.0, SplinePSF(psf; lateral_range = 1.0, axial_range = 0.4)),
+                (psf, 0.0, SplinePSF(psf, across, across, -0.35:0.1:0.45)),
+                (plane(-0.2), 0.2, SplinePSF(plane(-0.2), across, across, -0.2:0.1:0.6)),
             )
-            @test_throws r"axial_range" SplinePSF(
-                PlanePSF(psf; dz = 0.2); coarse..., axial_range = 0.4
-            )
-            @test SplinePSF(PlanePSF(psf; dz = 0.4); coarse..., axial_range = 0.4).z_range ==
-                -0.4:0.2:0.4
-            @test SplinePSF(matched; coarse..., axial_range = 0.8).z_range == -0.8:0.2:0.8
-            # Asked for no range, the table runs from the lowest depth there is.
-            @test SplinePSF(psf; coarse...).z_range == 0.0:0.2:1.0
-            @test SplinePSF(PlanePSF(psf; dz = 0.2); coarse...).z_range ≈ -0.2:0.2:1.0
-            @test SplinePSF(matched; coarse...).z_range == -1.0:0.2:1.0
+            shown = -0.5:0.1:0.5
+            for z in coverslip .+ (0.0, 0.05, 0.15)
+                truth = [source(x, y, z) for y in shown, x in shown]
+                @test worst([table(x, y, z) for y in shown, x in shown], truth) < 0.005
+            end
+            @test table(0.1, 0.2, coverslip - 1.0e-9) > 0    # rounding, not a depth
+            @test table(0.1, 0.2, coverslip - 0.05) == 0
+            below = Emitter3D(0.0, 0.0, coverslip - 0.05, 100.0)
+            @test (@test_logs (:warn, r"outside SplinePSF z range") iszero(
+                integrate_pixels(table, shown, shown, below)))
+            mktempdir() do dir
+                loaded = load_psf(save_psf(joinpath(dir, "table.h5"), table))
+                @test loaded(0.1, 0.2, coverslip + 0.05) == table(0.1, 0.2, coverslip + 0.05)
+                @test loaded(0.1, 0.2, coverslip - 0.05) == 0
+            end
         end
+        @test SplinePSF(psf; lateral_range = 1.0).z_range ≈ -0.2:0.1:1.0    # two planes are enough
+        # The light below the coverslip is no reason to warn.
+        far = -4.5:0.15:4.5
+        @test_logs SplinePSF(VectorPSF(1.49, 0.6; grid_size = 32), far, far, -0.4:0.1:0.4)
+        @test_throws r"below 0.0 μm, the coverslip" SplinePSF(psf, across, across, -0.4:0.1:-0.1)
+        @test_throws r"below 0.2 μm" SplinePSF(plane(-0.2), across, across)
+        # A table made from a table is as accurate, and dark in the same places.
+        lens = VectorPSF(1.4, 0.6, DipoleVector(0.0, 0.0, 1.0); grid_size = 32)
+        first_table = SplinePSF(lens; lateral_range = 1.0)
+        shown = -0.5:0.1:0.5
+        for (source, dz, z_range) in (
+                (first_table, 0.0, first_table.z_range), (first_table, 0.0, -0.4:0.1:0.8),
+                (first_table, 0.0, 0.0:0.1:0.8), (PlanePSF(first_table; dz = -0.2), -0.2, 0.0:0.1:0.8),
+            )
+            table = SplinePSF(source, across, across, z_range)
+            for z in (0.0, 0.05, 0.15)
+                @test worst([table(x, y, z - dz) for y in shown, x in shown],
+                    [lens(x, y, z) for y in shown, x in shown]) < (z_range[1] < -dz ? 0.007 : 0.02)
+            end
+            @test table(0.1, 0.2, -dz - 0.05) == 0
+        end
+        # The faster the light falls with depth, the more a plane below the coverslip holds. It must
+        # not pull off the table above, and the warning names a step that is fine enough.
+        for (lens, decay, limit) in (
+                (VectorPSF(1.49, 0.45; grid_size = 32), 1.9, 0.02),
+                (VectorPSF(1.49, 0.42; grid_size = 32), 2.0, 0.025),
+                (VectorPSF(1.4, 0.6; n_medium = 1.0, grid_size = 32), 2.1, 0.05),
+                (VectorPSF(1.7, 0.6; n_coverslip = 1.78, n_immersion = 1.78, grid_size = 32), 2.2, 0.03),
+            )
+            @test M._coverslip_decay(PlanePSF(lens; dz = 0.1)) / 10 ≈ decay atol = 0.05
+            shown = -0.5:0.1:0.5
+            off(table) = maximum((0.0, 0.03, 0.05, 0.1, 0.15, 0.25, 0.45)) do z
+                worst([table(x, y, z) for y in shown, x in shown],
+                    [lens(x, y, z) for y in shown, x in shown])
+            end
+            logs, table = Test.collect_test_logs(() -> SplinePSF(lens; lateral_range = 1.0))
+            @test off(table) < limit
+            advice = match(r"axial step of at most ([\d.]+) μm",
+                only(filter(log -> occursin("critical angle", log.message), logs)).message)
+            logs, table = Test.collect_test_logs(() -> SplinePSF(
+                lens; lateral_range = 1.0, axial_step = parse(Float64, advice[1])))
+            @test off(table) < 0.012
+            @test !any(log -> occursin("critical angle", log.message), logs)
+        end
+        # NA and sample index that differ by rounding leave no wave past the critical angle.
+        @test isfinite(VectorPSF(1.33f0, 0.6; n_medium = 1.33, grid_size = 16)(0.0, 0.0, -0.1))
+    end
+
+    @testset "A table of any real numbers, and one built by hand" begin
+        across = -1.0:0.1:1.0
+        for T in (Float32, Float64, Rational{Int})
+            samples = [rationalize(GaussianPSF(0.15)(x, y); tol = 1.0e-6) for y in across, x in across]
+            made = SplinePSF(T.(samples), across, across)
+            @test made(0.05, 0.1) ≈ GaussianPSF(0.15)(0.05, 0.1) rtol = 0.01
+            T <: AbstractFloat || continue
+            r = StepRangeLen{T}(made.x_range)
+            hand = SplinePSF(made.spline, r, r, nothing, T(-1), T(1), T(-1), T(1), T(0), T(0),
+                T.(samples), 3)
+            @test hand isa SplinePSF{T}
+            @test hand(0.05, 0.1) ≈ made(0.05, 0.1)
+        end
+    end
+
+    @testset "A table keeps negative samples" begin
+        # A stack with its background subtracted: noise around zero must average out.
+        across = -1.0:0.1:1.0
+        clean = [GaussianPSF(0.15)(x, y) for y in across, x in across]
+        noise = [0.5 * (-1)^(i + j) for i in eachindex(across), j in eachindex(across)]
+        for order in (1, 3)
+            noisy = SplinePSF(clean .+ noise, across, across; order)
+            @test noisy(0.8, 0.9) ≈ -0.5
+            shown = -0.75:0.1:0.75
+            emitter = Emitter2D(0.0, 0.0, 1.0)
+            @test sum(integrate_pixels(noisy, shown, shown, emitter; sampling = 1)) ≈
+                sum(integrate_pixels(SplinePSF(clean, across, across; order), shown, shown,
+                    emitter; sampling = 1)) atol = 0.01
+        end
+        coarse = -1.0:0.25:1.0    # dips between non-negative samples are still cut off
+        dipping = SplinePSF([GaussianPSF(0.13)(x, y) for y in coarse, x in coarse], coarse, coarse)
+        @test minimum(dipping(x, 0.0) for x in -1:0.01:1) == 0
     end
 
     @testset "Defocus beyond the pupil grid warns" begin
@@ -146,12 +267,18 @@
 
     @testset "A pupil belongs to its optics" begin
         make(NA, λ, n) = PupilFunction(NA, λ, n, ZernikeCoefficients(1); grid_size = 16)
-        for other in (make(1.0, 0.6, 1.518), make(1.4, 0.5, 1.518), make(1.4, 0.6, 1.45))
+        for other in (make(1.0, 0.6, 1.518), make(1.4, 0.5, 1.518))
             @test_throws r"pupil was made for" ScalarPSF(1.4, 0.6, 1.518; pupil = other)
             @test_throws r"pupil was made for" ScalarPSF(
                 1.4, 0.6, 1.518, M.normalize!(copy(other))
             )
         end
+        # The index sets the defocus alone, and is the PSF's.
+        same, other = M.normalize!(make(1.4, 0.6, 1.518)), M.normalize!(make(1.4, 0.6, 1.45))
+        for psf in (ScalarPSF(1.4, 0.6, 1.518; pupil = other), ScalarPSF(1.4, 0.6, 1.518, other))
+            @test psf(0.1, 0.2, 0.7) ≈ ScalarPSF(1.4, 0.6, 1.518, same)(0.1, 0.2, 0.7)
+        end
+        @test other.n == 1.45
         for dipole in ((), (DipoleVector(1.0, 0.0, 0.0),))
             for other in (make(1.0, 0.6, 1.33), make(1.4, 0.5, 1.33))
                 @test_throws r"base_pupil was made for" VectorPSF(
@@ -181,47 +308,79 @@
                 psf, camera, emitter(x_dipole)
             )
         end
+        @test_throws r"models a rotating dipole" integrate_pixels(
+            VectorPSF(1.4, 0.6; grid_size = 16), camera, emitter(z_dipole)
+        )
+        # An orientation from a text file or a Float32 array is still the same one.
+        tilted = VectorPSF(1.4, 0.6, DipoleVector(sqrt(3) / 2, 0.0, 0.5); grid_size = 16)
+        @test integrate_pixels(tilted, camera, emitter(DipoleVector(0.866, 0.0, 0.5))) ==
+            integrate_pixels(tilted, camera, Emitter3D(0.3, 0.3, 0.1, 100.0))
+        @test_throws r"not the PSF's" integrate_pixels(
+            tilted, camera, emitter(DipoleVector(0.86, 0.0, 0.5))
+        )
+        # A PSF that does not say which dipole it models may be right: a table of this one is.
         for psf in (
-                VectorPSF(1.4, 0.6; grid_size = 16), ScalarPSF(1.4, 0.6, 1.518; grid_size = 16),
-                GaussianPSF(0.13), AiryPSF(1.4, 0.6),
-                SplinePSF(fixed, -2.0:0.5:2.0, -2.0:0.5:2.0, 0.0:0.2:0.4),
+                SplinePSF(fixed, -2.0:0.5:2.0, -2.0:0.5:2.0, 0.0:0.2:0.4), OwnDipolePSF(fixed),
+                ScalarPSF(1.4, 0.6, 1.518; grid_size = 16), GaussianPSF(0.13), AiryPSF(1.4, 0.6),
             )
-            @test_throws r"does not model a fixed dipole" integrate_pixels(
+            image = @test_logs (:warn, r"does not say which dipole") integrate_pixels(
                 psf, camera, emitter(z_dipole)
             )
+            @test image == integrate_pixels(psf, camera, Emitter3D(0.3, 0.3, 0.1, 100.0))
         end
     end
 
-    @testset "A positional pupil has unit energy" begin
+    @testset "A positional pupil keeps its energy" begin
         pupil = PupilFunction(1.4, 0.6, 1.518, ones(ComplexF64, 16, 16))
-        @test_throws r"energy is .*, not 1.*normalize!" ScalarPSF(1.4, 0.6, 1.518, pupil)
         keyword = ScalarPSF(1.4, 0.6, 1.518; pupil)
-        positional = ScalarPSF(1.4, 0.6, 1.518, M.normalize!(pupil))
+        positional = @test_logs ScalarPSF(1.4, 0.6, 1.518, M.normalize!(pupil))
         @test positional(0.1, 0.2, 0.3) == keyword(0.1, 0.2, 0.3)
-        # Files written before 0.5.7 may hold less: they load, normalized, and say so.
+        # A pupil that absorbs light images what it lets through.
+        pupil.field .*= 0.8
+        absorbing = @test_logs (:warn, r"energy is 0.64, .*normalizes a copy") ScalarPSF(
+            1.4, 0.6, 1.518, pupil
+        )
+        @test absorbing(0.1, 0.2, 0.3) ≈ 0.64 * keyword(0.1, 0.2, 0.3)
         mktempdir() do dir
-            stored = ScalarPSF(1.4, 0.6, 1.518; pupil)
-            stored.pupil.field .*= 0.8
-            save_psf(joinpath(dir, "old.h5"), stored)
-            loaded = @test_logs (:warn, r"has energy 0.64") match_mode = :any load_psf(
-                joinpath(dir, "old.h5")
-            )
+            file = save_psf(joinpath(dir, "psf.h5"), absorbing)
+            loaded = @test_logs (:warn, r"energy is 0.64") match_mode = :any load_psf(file)
+            @test loaded(0.1, 0.2, 0.3) ≈ absorbing(0.1, 0.2, 0.3)
+            # Files written before 0.5.7 may hold a pupil normalized over its square: they load
+            # normalized over the aperture.
+            pupil.field ./= sqrt(sum(abs2, pupil.field) * M.kpixelsize(pupil)^2)
+            save_psf(file, ScalarPSF(1.4, 0.6, 1.518, pupil))
+            loaded = @test_logs (:warn, r"has energy 0.67") match_mode = :any load_psf(file)
             @test loaded(0.1, 0.2, 0.3) ≈ keyword(0.1, 0.2, 0.3)
         end
     end
 
-    @testset "One source of aberration" begin
+    @testset "One source of aberration, or sources that agree" begin
         zc = ZernikeCoefficients(6)
         zc.phase[5] = 1.0
-        pupil = PupilFunction(1.4, 0.6, 1.518, ZernikeCoefficients(1); grid_size = 16)
-        pupil_data = pupil.field
-        @test_throws r"supply one" ScalarPSF(1.4, 0.6, 1.518; pupil, zernike_coeffs = zc)
-        @test_throws r"supply one" ScalarPSF(1.4, 0.6, 1.518; pupil_data, zernike_coeffs = zc)
-        @test_throws r"supply one" ScalarPSF(1.4, 0.6, 1.518; pupil, pupil_data)
-        for dipole in ((), (DipoleVector(1.0, 0.0, 0.0),))
-            @test_throws r"supply one" VectorPSF(
-                1.4, 0.6, dipole...; n_immersion = 1.518, base_pupil = pupil, base_zernike = zc
+        other = PupilFunction(1.4, 0.6, 1.518, ZernikeCoefficients(1); grid_size = 16)
+        own = PupilFunction(1.4, 0.6, 1.518, zc; grid_size = 16)
+        make(; kw...) = ScalarPSF(1.4, 0.6, 1.518; kw...)
+        @test_throws r"supply one" make(; pupil = other, zernike_coeffs = zc)
+        @test_throws r"supply one" make(; pupil_data = other.field, zernike_coeffs = zc)
+        @test_throws r"supply one" make(; pupil = own, pupil_data = other.field)
+        @test_throws r"supply one" make(; pupil = own, pupil_data = ones(ComplexF64, 8, 8))
+        zc32 = ZernikeCoefficients(Float32.(zc.mag), Float32.(zc.phase))
+        piston = ZernikeCoefficients(copy(zc.mag), zc.phase .+ [0.7; zeros(5)])
+        @test make(; pupil = own, zernike_coeffs = piston)(0.1, 0.2, 0.3) ≈
+            make(; pupil = own)(0.1, 0.2, 0.3)
+        for psf in (
+                make(; pupil = own, zernike_coeffs = zc), make(; pupil = own, zernike_coeffs = zc32),
+                make(; pupil_data = 3 .* own.field, zernike_coeffs = zc),
+                make(; pupil = own, pupil_data = own.field, zernike_coeffs = zc),
             )
+            @test psf(0.1, 0.2, 0.3) ≈ make(; pupil = own)(0.1, 0.2, 0.3)
+            @test psf.zernike_coeffs.phase == zc.phase
+        end
+        for dipole in ((), (DipoleVector(1.0, 0.0, 0.0),))
+            vector(; kw...) = VectorPSF(1.4, 0.6, dipole...; n_immersion = 1.518, kw...)
+            @test_throws r"supply one" vector(; base_pupil = other, base_zernike = zc)
+            @test vector(; base_pupil = own, base_zernike = zc)(0.1, 0.2, 0.3) ≈
+                vector(; base_pupil = own)(0.1, 0.2, 0.3)
         end
     end
 
@@ -237,8 +396,8 @@
         # Light a vector PSF loses with depth is not light the table drops.
         vector = VectorPSF(1.49, 0.6; grid_size = 24)
         far = -4.5:0.15:4.5
-        @test_logs SplinePSF(vector, far, far, 0.0:0.2:0.2)
-        @test_logs (:warn, r"8\d\.\d percent") SplinePSF(vector, narrow, narrow, 0.0:0.2:0.2)
+        @test_logs SplinePSF(vector, far, far, 0.0:0.1:0.2)
+        @test_logs (:warn, r"8\d\.\d percent") SplinePSF(vector, narrow, narrow, 0.0:0.1:0.2)
         # A 3D PSF tabulated in two dimensions is its plane at z = 0.
         @test SplinePSF(scalar, wide, wide)(0.1, 0.2) ≈ scalar(0.1, 0.2, 0.0) rtol = 1.0e-6
     end
@@ -268,21 +427,51 @@
 
     @testset "Lengths are in microns" begin
         for T in (Float32, Float64)
-            for λ in (600, 0.01, 6.0e-7)
-                @test_throws r"in microns" AiryPSF(T(1.4), T(λ))
-                @test_throws r"in microns" ScalarPSF(T(1.4), T(λ), T(1.518))
-                @test_throws r"in microns" VectorPSF(T(1.4), T(λ))
-                @test_throws r"in microns" PupilFunction(T(1), T(λ), T(1.5), ones(Complex{T}, 4, 4))
+            makers = (
+                λ -> AiryPSF(T(1.4), T(λ)), λ -> ScalarPSF(T(1.4), T(λ), T(1.518); grid_size = 16),
+                λ -> VectorPSF(T(1.4), T(λ); grid_size = 16),
+                λ -> PupilFunction(T(1), T(λ), T(1.5), ones(Complex{T}, 4, 4)),
+            )
+            for make in makers
+                for λ in (600, 0.01, 6.0e-7)
+                    @test_logs (:warn, r"Wavelength .*in microns") make(λ)
+                end
+                for λ in (0, -0.6, Inf, NaN)
+                    @test_throws r"finite and positive" make(λ)
+                end
+                # Both ends of the range are inside it, however they round.
+                @test_logs make(0.1)
+                @test_logs make(10)
             end
             for σ in (130, 0.001, 1.3e-7)
-                @test_throws r"in microns" GaussianPSF(T(σ))
+                @test_logs (:warn, r"σ .*in microns") GaussianPSF(T(σ))
             end
-            # Both ends of each range are inside it, however they round.
-            @test AiryPSF(T(1.4), T(0.1)) isa AiryPSF{T}
-            @test AiryPSF(T(1.4), T(10)) isa AiryPSF{T}
-            @test GaussianPSF(T(0.01)) isa GaussianPSF{T}
-            @test GaussianPSF(T(10)) isa GaussianPSF{T}
+            @test_logs GaussianPSF(T(0.01))
+            @test_logs GaussianPSF(T(10))
         end
+        # A PSF scales with its lengths: with all of them in nanometers an image is right.
+        image(psf, unit, z) = integrate_pixels(psf, unit .* (0.0:0.1:1.6), unit .* (0.0:0.1:1.6),
+            Emitter3D(0.82unit, 0.79unit, z * unit, 100.0))
+        for make in (
+                unit -> GaussianPSF(0.13unit), unit -> AiryPSF(1.4, 0.6unit),
+                unit -> ScalarPSF(1.4, 0.6unit, 1.518; grid_size = 32),
+                unit -> VectorPSF(1.4, 0.6unit; grid_size = 32),
+            )
+            nanometers = @test_logs (:warn, r"in microns") image(make(1000.0), 1000.0, 0.3)
+            @test nanometers ≈ image(make(1.0), 1.0, 0.3) rtol = 1.0e-10
+        end
+        across = -1.6:0.05:1.6
+        density = [GaussianPSF(0.13)(x, y) for y in across, x in across]
+        table(unit) = SplinePSF(density ./ unit^2, unit .* across, unit .* across)
+        nanometers = @test_logs image(table(1000.0), 1000.0, 0.0)
+        @test nanometers ≈ image(table(1.0), 1.0, 0.0) rtol = 1.0e-3
+        # Said once for every length, so that one right use does not hide a wrong one.
+        shown = IOBuffer()
+        Base.CoreLogging.with_logger(Base.CoreLogging.SimpleLogger(shown)) do
+            foreach(λ -> AiryPSF(1.4, λ), (600.0, 600.0, 700.0))
+            GaussianPSF(600.0)
+        end
+        @test count("in microns", String(take!(shown))) == 3
     end
 
     @testset "A rotating vector PSF keeps its precision" begin

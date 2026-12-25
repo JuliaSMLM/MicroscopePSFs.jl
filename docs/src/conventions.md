@@ -73,7 +73,9 @@ The PSFs are checked over this range:
 | Axial position z | within the depth the pupil grid resolves, a few μm at high NA; see below |
 | Photons per emitter | up to 10¹² |
 
-A wavelength or a Gaussian σ outside its range is refused: a length given in nanometers falls there.
+A wavelength or a Gaussian σ outside its range warns: a length given in nanometers falls there. A PSF
+scales with its lengths, so an image is right in another unit when every length is in it: wavelength or σ,
+pixel edges, emitter positions and the ranges of a table.
 
 Inside the ranges, every PSF gives finite, non-negative intensities for `Float32`, `Float64` and
 integer inputs and any mix of them.
@@ -109,8 +111,8 @@ light. Such a PSF refuses depths below 0, counting a `PlanePSF` offset in the de
 elsewhere, set `z_stage`. A `FourPiPSF` refuses such arms, since its mirrored arm sees the
 negative depth.
 
-Pixel integration converts integer pixel edges, emitter positions (x, y and z), support radii
-and photon counts to floating point before any arithmetic. There, fixed-width integers such as
+Pixel integration converts integer and rational pixel edges, emitter positions (x, y and z) and
+photon counts, and integer support radii, to floating point before any arithmetic. There, fixed-width integers such as
 `Int`, `Int8` and `UInt8` give exactly the image of the same numbers given as `Float64`; a
 `BigInt` gives `BigFloat`. A PSF evaluated directly at integer coordinates gives finite,
 non-negative values; their number type is not promised.
@@ -120,7 +122,8 @@ optical parameter as `Float32`.
 
 A `SplinePSF` reproduces the samples it was built from. Between samples, cubic
 interpolation can dip below zero, most where the samples are coarse compared with the width
-of the PSF; the interpolated intensity is cut off at zero there.
+of the PSF; the interpolated intensity is cut off at zero there. A table with negative samples, such as a
+measured stack with its background subtracted, is interpolated as given.
 
 `Float32` results carry `Float32` rounding, which grows with the size of the intermediate
 values: the defocus phase, about 2π z n / λ, and positions far from the origin. For

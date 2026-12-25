@@ -49,6 +49,11 @@ dipole_fields(p::PlanePSF, x::Real, y::Real, z::Real) =
 # What pixel integration asks of a PSF, read through the wrappers.
 _lateral_scale(p::PlanePSF) = _lateral_scale(p.psf)
 _lowest_depth(p::PlanePSF) = _lowest_depth(p.psf) - p.dz
+_coverslip_decay(p::PlanePSF) = _coverslip_decay(p.psf)
+function _table_source(p::PlanePSF)
+    source, lowest, bottom = _table_source(p.psf)
+    return PlanePSF(source; dz = p.dz), lowest - p.dz, bottom - p.dz
+end
 _psf_dipole(p::PlanePSF) = _psf_dipole(p.psf)
 _plane_light(p::PlanePSF, z) = _plane_light(p.psf, z + p.dz)
 
@@ -93,6 +98,7 @@ end
 _n_components(p::AnalyzerPSF) = _n_components(p.psf)
 _lateral_scale(p::AnalyzerPSF) = _lateral_scale(p.psf)
 _lowest_depth(p::AnalyzerPSF) = _lowest_depth(p.psf)
+_coverslip_decay(p::AnalyzerPSF) = _coverslip_decay(p.psf)
 _psf_dipole(p::AnalyzerPSF) = _psf_dipole(p.psf)
 (p::AnalyzerPSF)(x::Real, y::Real, z::Real) =
     sum(abs2(E[p.component]) for E in dipole_fields(p.psf, x, y, z))
@@ -323,7 +329,7 @@ function integrate_pixels_amplitude(
     sampling::Union{Nothing,Integer}=nothing, threaded::Bool=true
 )
     return integrate_pixels_amplitude(psf, camera.pixel_edges_x, camera.pixel_edges_y,
-        emitter; support=support, sampling=sampling, threaded=threaded)
+        emitter; support=support, _given(sampling)..., threaded=threaded)
 end
 
 function integrate_pixels_amplitude(
@@ -333,7 +339,7 @@ function integrate_pixels_amplitude(
     sampling::Union{Nothing,Integer}=nothing, threaded::Bool=true
 )
     return integrate_pixels_amplitude(psf, camera.pixel_edges_x, camera.pixel_edges_y,
-        emitters; support=support, sampling=sampling, threaded=threaded)
+        emitters; support=support, _given(sampling)..., threaded=threaded)
 end
 
 _amplitude_output_dims(p::Union{PlanePSF,AnalyzerPSF,FourPiPSF}) =

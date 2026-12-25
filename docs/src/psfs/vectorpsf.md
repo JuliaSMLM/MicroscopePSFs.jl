@@ -42,7 +42,7 @@ The numerical aperture must satisfy `nₐ <= n_immersion`.
 
 - `base_pupil`: Optional base aberration pupil function, made for the same NA and wavelength;
   its refractive index is not used (default: none)
-- `base_zernike`: Zernike coefficients for aberrations; not together with `base_pupil` (default: none)
+- `base_zernike`: Zernike coefficients for aberrations; together with `base_pupil` only when that pupil was made from them (default: none)
 - `n_medium`: Refractive index of the sample medium (default: 1.33, water)
 - `n_immersion`: Refractive index of the immersion medium (default: 1.52, oil)
 - `n_coverslip`: Refractive index of the coverslip (default: 1.52, glass)
@@ -119,9 +119,9 @@ psf = VectorPSF(1.4, 0.532, n_medium=1.33)
 ```
 
 A `DipoleEmitter3D` carries an orientation of its own, and it must be the PSF's: `integrate_pixels`
-refuses another orientation, and refuses a `DipoleEmitter3D` for a rotating dipole or any PSF that
-does not know its dipole, a `SplinePSF` made from a fixed one included. An `Emitter3D` takes the
-orientation of the PSF.
+refuses another orientation, and refuses a `DipoleEmitter3D` for a rotating dipole. A PSF that does not
+say which dipole it models, such as a `SplinePSF` made from a fixed one, gives its own image and a
+warning. An `Emitter3D` takes the orientation of the PSF.
 
 The rotating dipole model represents a freely rotating fluorophore by calculating the incoherent sum of three orthogonal dipole orientations.
 

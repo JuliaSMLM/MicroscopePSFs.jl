@@ -42,7 +42,8 @@ ScalarPSF(nₐ::Real, λ::Real, n::Real;
 - `grid_size`: Generated pupil grid size (default: 128). A supplied `pupil` or
   `pupil_data` retains its own grid.
 
-Supply one of `pupil`, `pupil_data`, or `zernike_coeffs`. If none is provided,
+Supply one of `pupil`, `pupil_data`, or `zernike_coeffs`, since each gives the whole pupil; more are
+accepted when they give the same one, such as a pupil and the coefficients it was made from. If none is provided,
 an unaberrated pupil is created using `grid_size`. Stored Zernike coefficients
 are converted to the PSF element type. Evaluation returns Float32 for a
 `ScalarPSF{Float32}` with Float32 x, y, and z. Optics and the supplied pupil,
@@ -51,9 +52,9 @@ With Float32 optics, Float64 coefficients or pupil components produce a Float64 
 If no pupil, pupil data, or coefficients are supplied, default coefficients are
 Float32 only when all three optical arguments are Float32; otherwise they are Float64.
 A supplied pupil must have finite positive energy inside the circular aperture, and must have been
-made for the same NA, wavelength and index. Give at most one of `pupil`, `pupil_data` and
-`zernike_coeffs`. The keyword form normalizes a copy of the pupil; the positional
-`ScalarPSF(nₐ, λ, n, pupil)` stores it as given and refuses one whose energy is not 1.
+made for the same NA and wavelength; the index is the PSF's. The keyword form normalizes a copy of the
+pupil. The positional `ScalarPSF(nₐ, λ, n, pupil)` stores it as given: with a pupil that absorbs light, an
+image holds the share of the photons that passes. It warns when the energy is not 1.
 
 ## Pupil sampling and field of view
 

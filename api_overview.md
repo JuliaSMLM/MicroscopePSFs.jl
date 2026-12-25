@@ -123,9 +123,10 @@ SplinePSF evaluation returns NaN for nonfinite coordinates.
 
 A pixel value is the PSF integrated over the pixel. `sampling` is the number of Gauss-Legendre
 points per pixel axis; the default follows from the pixel size and λ/NA, at least 3.
-Wavelengths outside 0.1 to 10 μm and Gaussian widths outside 0.01 to 10 μm are refused.
+Wavelengths outside 0.1 to 10 μm and Gaussian widths outside 0.01 to 10 μm warn.
 A `VectorPSF` with `nₐ > n_medium` refuses emitters below the coverslip (z < 0); use `z_stage`
-to move the focal plane. A `DipoleEmitter3D` must have the dipole of the PSF.
+to move the focal plane. A `DipoleEmitter3D` must have the dipole of the PSF; a PSF that does not say
+which dipole it models, such as a `SplinePSF`, warns.
 
 Gaussian pixel integration uses exact erf differences for any `sampling`,
 including explicit pixel edges and multiple emitters. Values are photon counts:

@@ -19,7 +19,8 @@ abstract type Abstract2DPSF{T<:AbstractFloat} <: AbstractPSF end
 """
     GaussianPSF{T<:AbstractFloat} <: Abstract2DPSF{T}
 
-Isotropic 2D Gaussian PSF. The width `σ` must lie from 0.01 to 10 microns.
+Isotropic 2D Gaussian PSF. The width `σ` must be finite and positive;
+one outside 0.01 to 10 microns warns.
 
 # Fields
 - `σ`: Standard deviation in microns
@@ -108,15 +109,20 @@ struct ScalarPSF{T} <: Abstract3DPSF{T}
                 "Numerical aperture nₐ=$nₐ must be <= refractive index n=$n"
             )
         )
-        _same_optics(pupil.nₐ, nₐ) && _same_optics(pupil.λ, λ) && _same_optics(pupil.n, n) ||
-            throw(ArgumentError(
-                "The pupil was made for NA=$(pupil.nₐ), λ=$(pupil.λ), n=$(pupil.n), not for " *
-                "the NA=$nₐ, λ=$λ, n=$n given; build it for these optics"))
+        _same_optics(pupil.nₐ, nₐ) && _same_optics(pupil.λ, λ) || throw(ArgumentError(
+            "The pupil was made for NA=$(pupil.nₐ), λ=$(pupil.λ), not for the NA=$nₐ, λ=$λ " *
+            "given; build it for these optics"))
+        # The samples belong to an NA and a wavelength. The index sets the defocus alone.
+        if !_same_optics(pupil.n, n)
+            pupil = PupilFunction(pupil.nₐ, pupil.λ, n, pupil.field)
+        end
         energy = _pupil_energy(pupil)
-        isapprox(energy, 1; atol=0.01) || throw(ArgumentError(
-            "The pupil's energy is $energy, not 1, so images would hold $energy times the " *
-            "photons. ScalarPSF(nₐ, λ, n; pupil) normalizes a copy; " *
-            "MicroscopePSFs.normalize!(pupil) normalizes it in place"))
+        isfinite(energy) && energy > 0 || throw(ArgumentError(
+            "The pupil's energy is $energy; it must be finite and positive"))
+        isapprox(energy, 1; atol=0.01) || @warn "The pupil's energy is " *
+            "$(round(energy; sigdigits=4)), so images hold that many times the photons. " *
+            "Only a pupil that absorbs light has less than 1; for any other, " *
+            "ScalarPSF(nₐ, λ, n; pupil) normalizes a copy"
         zc = zernike_coeffs
         if !isnothing(zc) && !(zc isa ZernikeCoefficients{T})
             zc = ZernikeCoefficients(T.(zc.mag), T.(zc.phase))
@@ -171,6 +177,7 @@ A point spread function (PSF) represented as a B-spline interpolation.
 - `x_min`, `x_max`, `y_min`, `y_max`, `z_min`, `z_max`: Cached bounds for fast evaluation
 - `original_grid`: Original grid data used to create the interpolation
 - `interp_order`: Interpolation order used (0=constant, 1=linear, 3=cubic)
+- `least`: Smallest value the table gives: 0, or `-Inf` for a grid that holds negative samples
 
 # Notes
 - Coordinates and ranges are in physical units (typically microns)
@@ -191,5 +198,12 @@ struct SplinePSF{T<:AbstractFloat, IT<:AbstractInterpolation} <: AbstractPSF
     z_max::T
     original_grid::Array{T}
     interp_order::Int
+    least::T
 end
+
+# The last field follows from the grid.
+(::Type{S})(spline, x_range, y_range, z_range, x_min, x_max, y_min, y_max, z_min, z_max,
+        original_grid, interp_order) where {S<:SplinePSF} =
+    S(spline, x_range, y_range, z_range, x_min, x_max, y_min, y_max, z_min, z_max,
+        original_grid, interp_order, eltype(original_grid)(any(<(0), original_grid) ? -Inf : 0))
 
