@@ -21,14 +21,31 @@ Assumes uniform pixel size and square pixels.
 Returns the pixel size in physical units (typically microns).
 
 # Throws
-- AssertionError if pixels are not square
+- AssertionError if pixels are not square: the first pixel is wider in x than in y, or in y than
+  in x, by more than 1 part in 10⁶ and more than the rounding of its edges
 """
 function get_pixel_size(camera::AbstractCamera)
-    dx = camera.pixel_edges_x[2] - camera.pixel_edges_x[1]
-    dy = camera.pixel_edges_y[2] - camera.pixel_edges_y[1]
-    @assert abs(dx - dy) < 1e-10 "Non-square pixels not currently supported"
+    x, y = camera.pixel_edges_x, camera.pixel_edges_y
+    dx, dy = _width(x[1], x[2]), _width(y[1], y[2])
+    rounding = _edge_rounding(map(_primal, (x[1], x[2], y[1], y[2]))) + _uneven(x, dx) + _uneven(y, dy)
+    @assert abs(dx - dy) <= 1e-6 * abs(dx) + rounding "Non-square pixels not currently supported"
     return dx
 end
+# How much the pixels of an axis differ, where that is rounding: a crop moved to the origin keeps
+# the rounding of where it was, and edges near the origin do not show it.
+function _uneven(edges, width)
+    least, most = extrema(i -> _primal(_width(edges[i], edges[i + 1])), 1:(length(edges) - 1))
+    return most - least <= 1e-3 * abs(_primal(width)) ? Float64(most - least) : 0.0
+end
+_width(a, b) = b - a
+_width(a::Integer, b::Integer) = Int(b) - Int(a)    # a narrow integer would wrap
+
+# How far rounding can move a difference of these edges, which grows with their distance from the
+# origin. Double precision may hold edges computed in single, but whole numbers are taken as exact.
+_edge_rounding(edges) = sum(edge -> edge isa AbstractFloat ? Float64(eps(edge)) : 0.0, edges)
+_edge_rounding(edges::NTuple{4,Float64}) =
+    all(edge -> edge == Float32(edge), edges) && !all(isinteger, edges) ?
+    sum(edge -> Float64(eps(Float32(edge))), edges) : sum(eps, edges)
 
 """
     get_pixel_centers(camera::AbstractCamera)

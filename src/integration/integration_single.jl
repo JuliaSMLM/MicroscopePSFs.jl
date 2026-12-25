@@ -13,7 +13,8 @@
 
 Integrate PSF intensity over camera pixels, storing the result in a pre-allocated matrix.
 Automatically uses z-coordinate if both PSF and emitter support it.
-GaussianPSF uses the exact product of erf differences for any `sampling`.
+GaussianPSF uses the exact product of erf differences for any `sampling`, and a SplinePSF the exact
+integral of its spline for any but 1.
 
 # Arguments
 - `result`: Pre-allocated array where results will be stored
@@ -229,7 +230,7 @@ Integrate PSF intensity over camera pixels with optional support region optimiza
 
 For each pixel in the specified region, integrates the PSF intensity over the pixel by a
 Gauss-Legendre rule with `sampling` points per axis. GaussianPSF uses the exact product of erf differences for any
-`sampling`. Physical coordinates are relative to camera with (0,0) at top-left corner.
+`sampling`, and a SplinePSF the exact integral of its spline for any but 1. Physical coordinates are relative to camera with (0,0) at top-left corner.
 Automatically handles z-coordinate if both PSF and emitter support it.
 
 # Arguments
@@ -327,7 +328,8 @@ end
 Integrate PSF intensity over camera pixels with optional support region optimization.
 
 This version takes a camera object instead of explicit pixel edges.
-GaussianPSF uses the exact product of erf differences for any `sampling`.
+GaussianPSF uses the exact product of erf differences for any `sampling`, and a SplinePSF the exact
+integral of its spline for any but 1.
 
 # Arguments
 - `psf::AbstractPSF`: Point spread function to integrate

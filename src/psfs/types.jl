@@ -205,5 +205,5 @@ end
 (::Type{S})(spline, x_range, y_range, z_range, x_min, x_max, y_min, y_max, z_min, z_max,
         original_grid, interp_order) where {S<:SplinePSF} =
     S(spline, x_range, y_range, z_range, x_min, x_max, y_min, y_max, z_min, z_max,
-        original_grid, interp_order, eltype(original_grid)(any(<(0), original_grid) ? -Inf : 0))
+        original_grid, interp_order, float(eltype(original_grid))(any(<(0), original_grid) ? -Inf : 0))
 

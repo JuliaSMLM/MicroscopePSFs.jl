@@ -68,9 +68,9 @@ struct RampPSF <: MicroscopePSFs.Abstract2DPSF{Float64} end
         end
     end
 
-    @testset "Interpolation below zero is cut off at every point" begin
-        # Summing the weights of a pixel first would keep the dips, which cubic
-        # interpolation of a dark ring makes.
+    @testset "The image of a table holds the light of its spline" begin
+        # Cubic interpolation dips below zero in a dark ring. A point is cut off there, and a
+        # pixel counts the dip: cutting it would add light.
         psf, edges = table(3), 0.0:0.1:1.6
         emitter = Emitter3D(0.83, 0.71, 0.21, 1.0)
         points, weights = M._gauss_rule(3)
@@ -81,9 +81,13 @@ struct RampPSF <: MicroscopePSFs.Abstract2DPSF{Float64} end
             psf.spline(y - emitter.y, x - emitter.x, emitter.z) : 0.0 for y in at, x in at]
         @test any(<(0), raw)
         light(values) = sum(area .* values .* area')
-        image = integrate_pixels(psf, edges, edges, emitter; sampling = 3)
-        @test sum(image) ≈ light(max.(raw, 0)) rtol = 1.0e-13
-        @test !isapprox(sum(image), light(raw); rtol = 1.0e-7)
+        image = integrate_pixels(psf, edges, edges, emitter)
+        @test sum(image) ≈ light(raw) rtol = 1.0e-7
+        @test !isapprox(sum(image), light(max.(raw, 0)); rtol = 1.0e-7)
+        @test all(>=(0), image)
+        centers = integrate_pixels(psf, edges, edges, emitter; sampling = 1)
+        middle = (edges[1:16] .+ edges[2:17]) ./ 2
+        @test centers ≈ [0.01 * psf(x - emitter.x, y - emitter.y, emitter.z) for y in middle, x in middle]
     end
 
     @testset "One number type for all points" begin
@@ -93,7 +97,9 @@ struct RampPSF <: MicroscopePSFs.Abstract2DPSF{Float64} end
         @test iszero(waves[1][:, [1, 3]]) && iszero(waves[2][:, [1, 3]])
     end
 
-    # The image without the grid.
+    # The image without the grid. A table takes points only for `sampling = 1`; its exact images
+    # are compared with brute force in image_formation_tests.jl.
+    rule(psf) = M._is_table(psf) ? 1 : nothing
     function point_image(psf, ex, ey, emitter; sampling = nothing)
         n = M._points_per_axis(sampling, psf, max(M._widest_pixel(ex), M._widest_pixel(ey)))
         r = depth(psf, emitter.z)
@@ -113,15 +119,15 @@ struct RampPSF <: MicroscopePSFs.Abstract2DPSF{Float64} end
             for (x, y) in ((0.63, 0.57), (-0.02, 1.21), (1.31, 1.52), (30.0, 0.5))
                 emitter = Emitter3D(T(x), T(y), T(0.21), T(1000))
                 for (ex, ey) in ((T.(square), T.(square)), (T.(uneven_x), T.(uneven_y)))
-                    expected = point_image(psf, ex, ey, emitter)
-                    actual = integrate_pixels(psf, ex, ey, emitter)
-                    @test eltype(actual) == T
+                    expected = point_image(psf, ex, ey, emitter; sampling = rule(psf))
+                    actual = integrate_pixels(psf, ex, ey, emitter; sampling = rule(psf))
+                    @test eltype(actual) == eltype(integrate_pixels(psf, ex, ey, emitter)) == T
                     @test iszero.(actual) == iszero.(expected)
                     @test off(expected, actual) < tolerance(T)
                 end
             end
         end
-        for psf in (table(3), scalar), sampling in (1, 2, 5, 40)
+        for sampling in (1, 2, 5, 40), psf in (scalar, dipole)
             emitter = Emitter3D(0.63, 0.57, 0.21, 1000.0)
             @test off(point_image(psf, square, square, emitter; sampling),
                 integrate_pixels(psf, square, square, emitter; sampling)) < 1.0e-13
@@ -150,7 +156,7 @@ struct RampPSF <: MicroscopePSFs.Abstract2DPSF{Float64} end
             expected = similar(field)
             M._integrate_pixels_core!(expected, square, square,
                 (x, y) -> amplitude(psf, x, y, r...), emitter.x, emitter.y;
-                sampling = 3, threaded = false)
+                sampling = M._points_per_axis(nothing, psf, 0.1), threaded = false)
             @test off(expected, field) < tolerance(real(eltype(M._psf_grid(amplitude, psf, [0.0f0], [0.0f0], Float32.(r)...))))
         end
     end
@@ -169,12 +175,19 @@ struct RampPSF <: MicroscopePSFs.Abstract2DPSF{Float64} end
         θ = [0.63, 0.57, 0.12]
         emitter(t) = Emitter3D(t[1], t[2], t[3], one(eltype(t)))
         for psf in (table(3), scalar, dipole)
-            expected = ForwardDiff.jacobian(t -> point_image(psf, square, square, emitter(t)), θ)
+            sampling = rule(psf)
+            expected = ForwardDiff.jacobian(t -> point_image(psf, square, square, emitter(t); sampling), θ)
             actual = ForwardDiff.jacobian(θ) do t
-                integrate_pixels(psf, square, square, emitter(t); threaded = false)
+                integrate_pixels(psf, square, square, emitter(t); sampling, threaded = false)
             end
             @test off(expected, actual) < 1.0e-12
         end
+        # The exact image of a table, against differences.
+        image(t) = vec(integrate_pixels(table(3), square, square, emitter(t)))
+        differences = stack(1:3) do k
+            (image(θ .+ 1.0e-5 .* (1:3 .== k)) .- image(θ .- 1.0e-5 .* (1:3 .== k))) ./ 2.0e-5
+        end
+        @test off(differences, ForwardDiff.jacobian(image, θ)) < 1.0e-7
     end
 
     @testset "What points decide" begin

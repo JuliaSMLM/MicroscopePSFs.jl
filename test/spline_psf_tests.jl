@@ -117,7 +117,7 @@
         camera = IdealCamera(pixel_edges_x, pixel_edges_y)
         
         # Create emitter
-        emitter = Emitter2D(1.0, 1.0, 1000.0)  # x=1μm, y=1μm, 1000 photons
+        emitter = Emitter2D(1.03, 0.98, 1000.0)  # off the corner of four pixels, 1000 photons
         
         # Integrate pixels using both models
         spline_img = integrate_pixels(spline_psf, camera, emitter)

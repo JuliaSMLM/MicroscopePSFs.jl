@@ -499,13 +499,16 @@ end
 
 # --- Evaluation on a grid of points ---
 
-# A table made by the constructors above: one kind of B-spline along every axis.
-const _BSplineTable{N} = ScaledInterpolation{
-    <:Any,N,<:Interpolations.BSplineInterpolation{<:Any,N,<:Any,<:BSpline}}
+# A table made by the constructors above: a sum of cardinal B-splines of one kind, centered on
+# every coefficient. One built by hand with another boundary is evaluated point by point.
+const _Nearest, _Tents, _Cubics =
+    typeof(BSpline(Constant())), typeof(BSpline(Linear())), typeof(BSpline(Cubic(Line(OnGrid()))))
+const _CardinalTable{N} = ScaledInterpolation{<:Any,N,<:Interpolations.BSplineInterpolation{
+    <:Any,N,<:Any,<:Union{_Nearest,_Tents,_Cubics}}}
 
-_separates(::SplinePSF{<:Any,<:_BSplineTable{2}}) = true
-_separates(::SplinePSF{<:Any,<:_BSplineTable{3}}) = true
-_separates(::SplinePSF{<:Any,<:_BSplineTable{3}}, ::Real) = true
+_separates(::SplinePSF{<:Any,<:_CardinalTable{2}}) = true
+_separates(::SplinePSF{<:Any,<:_CardinalTable{3}}) = true
+_separates(::SplinePSF{<:Any,<:_CardinalTable{3}}, ::Real) = true
 _lateral_limits(psf::SplinePSF) = (psf.x_min, psf.x_max), (psf.y_min, psf.y_max)
 
 # A table is a sum over B-spline coefficients c[l, k, m] with weights v(y)[l] v(x)[k] v(z)[m],
@@ -615,6 +618,108 @@ function _load_strip!(grid::_SplineGrid, k, slot)
     return nothing
 end
 
+# --- Pixel integrals ---
+
+# Of such a table the integral of a pixel is exact, for any step, any order and a pixel that the
+# end of the table cuts.
+_has_exact_pixels(::SplinePSF{<:Any,<:_CardinalTable}, z::Vararg{Real}) = true
+
+# Half the width of one B-spline, and its integral from -∞ to u, in steps of the table.
+_half_width(::_Nearest) = 0.5
+_half_width(::_Tents) = 1.0
+_half_width(::_Cubics) = 2.0
+_area_below(flag, u) = u < 0 ? 1 - _area_right(flag, -u) : _area_right(flag, u)
+_area_right(::_Nearest, u) = u < 0.5 ? 0.5 + u : one(u)
+_area_right(::_Tents, u) = u < 1 ? 0.5 + u - u^2 / 2 : one(u)
+_area_right(::_Cubics, u) = u < 1 ? 0.5 + u * (2 / 3 - u^2 / 3 + u^3 / 8) :
+    u < 2 ? 1 - (2 - u)^4 / 24 : one(u)
+
+# For every pixel along axis d, the coefficients whose B-splines reach into it, and in the same
+# column of the matrix the integral of each over the part of the pixel inside the table.
+function _pixel_weights(spline, d, edges, center, lo, hi)
+    flag, range, nodes = Interpolations.itpflag(spline), spline.ranges[d],
+        axes(Interpolations.coefficients(spline), d)
+    width, scale = _half_width(flag), abs(Float64(step(range)))
+    at = map(edges) do edge
+        inside = clamp(edge - center, lo, hi)
+        clamp(Interpolations.coordlookup(range, inside), 1, length(range))
+    end
+    touched = map(1:(length(edges) - 1)) do i
+        a, b = minmax(_primal(at[i]), _primal(at[i + 1]))    # edges may run downward
+        a < b || return 1:0
+        max(first(nodes), floor(Int, a - width) + 1):min(last(nodes), ceil(Int, b + width) - 1)
+    end
+    weights = zeros(eltype(at), maximum(length, touched; init = 0), length(touched))
+    for (i, columns) in enumerate(touched), (n, k) in enumerate(columns)
+        weights[n, i] = scale * (_area_below(flag, at[i + 1] - k) - _area_below(flag, at[i] - k))
+    end
+    return touched, weights
+end
+
+# Summed over depth first, then over y, then over x, as in `_SplineGrid`.
+function _exact_pixels!(result, psf::SplinePSF, edges_x, edges_y, x₀, y₀, z::Vararg{Real,N}) where {N}
+    fill!(result, 0)
+    spline = psf.spline
+    depth = ndims(spline) == 3 && isempty(z) ? (0.0,) : z
+    any(z -> _outside(z, psf.z_min, psf.z_max), depth) && return result
+    columns, wx = _pixel_weights(spline, 2, edges_x, x₀, psf.x_min, psf.x_max)
+    rows, wy = _pixel_weights(spline, 1, edges_y, y₀, psf.y_min, psf.y_max)
+    (all(isempty, columns) || all(isempty, rows)) && return result
+    plane = _coefficient_plane(Interpolations.coefficients(spline), _span(rows), _span(columns),
+        ndims(spline) == 2 ? nothing : only(_axis_weights(spline, 3, depth, psf.z_min, psf.z_max)))
+    return _sum_table!(result, plane, rows, wy, columns, wx, psf.least)
+end
+# From the first to the last coefficient in reach of any pixel. (Enzyme cannot take a `filter` here.)
+function _span(ranges)
+    low, high = typemax(Int), typemin(Int)
+    for touched in ranges
+        isempty(touched) && continue
+        low, high = min(low, first(touched)), max(high, last(touched))
+    end
+    return low:high
+end
+
+# The coefficients in reach, summed over depth, [row, column].
+_coefficient_plane(coefs, rows, columns, ::Nothing) = coefs[rows, columns]
+function _coefficient_plane(coefs, rows, columns, z)
+    weights = _weights(z)
+    plane = Matrix{promote_type(eltype(coefs), eltype(weights))}(undef, length(rows), length(columns))
+    for (c, k) in enumerate(columns)
+        slices = map(m -> view(coefs, rows, k, m), _touched(z))
+        @inbounds @simd for r in axes(plane, 1)
+            plane[r, c] = _weighted_sum(weights, slices, r)
+        end
+    end
+    return plane
+end
+
+function _sum_table!(result, plane, rows, wy, columns, wx, least)
+    above, left = first(_span(rows)) - 1, first(_span(columns)) - 1
+    strips = Matrix{promote_type(eltype(plane), eltype(wy))}(undef, length(rows), size(plane, 2))
+    for k in axes(strips, 2), (j, touched) in enumerate(rows)
+        total, start = zero(eltype(strips)), first(touched) - above - 1
+        @inbounds @simd for n in eachindex(touched)
+            total += wy[n, j] * plane[start + n, k]
+        end
+        strips[j, k] = total
+    end
+    image = Vector{promote_type(eltype(strips), eltype(wx))}(undef, length(rows))
+    for (i, touched) in enumerate(columns)
+        isempty(touched) && continue    # dark already
+        fill!(image, 0)
+        for (n, k) in enumerate(touched)
+            weight, column = wx[n, i], k - left
+            @inbounds @simd for j in eachindex(image)
+                image[j] += weight * strips[j, column]
+            end
+        end
+        for j in eachindex(image)
+            result[j, i] = _nonnegative(image[j], least)
+        end
+    end
+    return result
+end
+
 function _separable_grid(::typeof(amplitude), psf::SplinePSF, xs, ys, z::Vararg{Real})
     grid = _separable_grid(_intensity, psf, xs, ys, z...)
     return stack(i -> sqrt.(complex.(_column(grid, i))), eachindex(xs))
@@ -697,7 +802,7 @@ end
         threaded::Bool=true
     )
 
-Integrate PSF over camera pixels using interpolation.
+Integrate the spline over every camera pixel, exactly: it is a sum of polynomials.
 
 # Arguments
 - `psf`: SplinePSF instance
@@ -706,7 +811,8 @@ Integrate PSF over camera pixels using interpolation.
 - `support`: Region to calculate (default: Inf = full image)
   - If Real: radius in microns around emitter
   - If Tuple: explicit (x_min, x_max, y_min, y_max) in microns
-- `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
+- `sampling`: 1 takes the value at the pixel center times the pixel area, as a table of pixel values
+  needs; any other number gives the exact integral, as the default does
 - `threaded`: Not used: an image from this PSF is computed on one thread
 
 # Returns
@@ -714,6 +820,8 @@ Integrate PSF over camera pixels using interpolation.
 - Values represent actual photon counts based on emitter's photon value
 
 # Notes
+- For a table of non-negative samples a pixel is never negative. The dips of the interpolation below
+  zero count in the integral, so that it holds the light of the spline
 - For 3D SplinePSFs (when z_range is defined), requires an emitter with a z-coordinate
 - A finite emitter z outside the sampled range returns a zero image and warns once,
   naming the range

@@ -48,6 +48,10 @@ dipole_fields(p::PlanePSF, x::Real, y::Real, z::Real) =
 
 # What pixel integration asks of a PSF, read through the wrappers.
 _lateral_scale(p::PlanePSF) = _lateral_scale(p.psf)
+_is_table(p::PlanePSF) = _is_table(p.psf)
+_has_exact_pixels(p::PlanePSF, z::Real) = _has_exact_pixels(p.psf, z + p.dz)
+_exact_pixels!(result, p::PlanePSF, edges_x, edges_y, x₀, y₀, z::Real) =
+    _exact_pixels!(result, p.psf, edges_x, edges_y, x₀, y₀, z + p.dz)
 _lowest_depth(p::PlanePSF) = _lowest_depth(p.psf) - p.dz
 _coverslip_decay(p::PlanePSF) = _coverslip_decay(p.psf)
 function _table_source(p::PlanePSF)

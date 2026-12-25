@@ -21,12 +21,15 @@ Comparisons are with 0.5.7, at NA 1.4 and wavelength 0.6 μm.
   shared it. To change the pupil of a PSF, change `psf.pupil.field`.
 - `SplinePSF`, `ScalarPSF`, `VectorPSF` and the wrappers over them compute an image on one thread, whatever
   `threaded` says; to use more threads, make different images in different tasks. On one thread, an image of 20
-  by 20 pixels takes 8 to 12 times less time from a `SplinePSF`, about 190 times less from a `ScalarPSF` and about
+  by 20 pixels takes 10 to 15 times less time from a `SplinePSF`, about 190 times less from a `ScalarPSF` and about
   1,000 times less from a `VectorPSF`. An `AiryPSF` image takes about twice the time.
 - Pupil PSFs are zero at and beyond L/2 from the emitter in either lateral coordinate,
   where L = (grid_size - 1) λ / (2 NA); images on frames wider than L change.
-- A `SplinePSF` of non-negative samples is cut off at zero where its interpolation dips below. One with negative
-  samples, such as a measured stack with its background subtracted, is interpolated as given, as before.
+- The image of a `SplinePSF` is the exact integral of its spline over every pixel, for any `sampling` but 1, and
+  for PSFs shifted by a `PlanePSF` too.
+- A `SplinePSF` of non-negative samples is cut off at zero where its interpolation dips below, and so are the
+  pixels of its images. One with negative samples, such as a measured stack with its background subtracted, is
+  interpolated as given, as before.
 - PSFs with all parameters and coordinates in `Float32` return `Float32`.
 
 Refused, where the image was not that of the inputs:
