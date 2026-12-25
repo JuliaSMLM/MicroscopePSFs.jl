@@ -27,9 +27,15 @@ Returns the pixel size in physical units (typically microns).
 function get_pixel_size(camera::AbstractCamera)
     x, y = camera.pixel_edges_x, camera.pixel_edges_y
     dx, dy = _width(x[1], x[2]), _width(y[1], y[2])
-    rounding = _edge_rounding(map(_primal, (x[1], x[2], y[1], y[2])))
+    rounding = _edge_rounding(map(_primal, (x[1], x[2], y[1], y[2]))) + _uneven(x, dx) + _uneven(y, dy)
     @assert abs(dx - dy) <= 1e-6 * abs(dx) + rounding "Non-square pixels not currently supported"
     return dx
+end
+# How much the pixels of an axis differ, where that is rounding: a crop moved to the origin keeps
+# the rounding of where it was, and edges near the origin do not show it.
+function _uneven(edges, width)
+    least, most = extrema(i -> _primal(_width(edges[i], edges[i + 1])), 1:(length(edges) - 1))
+    return most - least <= 1e-3 * abs(_primal(width)) ? Float64(most - least) : 0.0
 end
 _width(a, b) = b - a
 _width(a::Integer, b::Integer) = Int(b) - Int(a)    # a narrow integer would wrap

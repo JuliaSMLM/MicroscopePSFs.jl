@@ -499,13 +499,16 @@ end
 
 # --- Evaluation on a grid of points ---
 
-# A table made by the constructors above: one kind of B-spline along every axis.
-const _BSplineTable{N} = ScaledInterpolation{
-    <:Any,N,<:Interpolations.BSplineInterpolation{<:Any,N,<:Any,<:BSpline}}
+# A table made by the constructors above: a sum of cardinal B-splines of one kind, centered on
+# every coefficient. One built by hand with another boundary is evaluated point by point.
+const _Nearest, _Tents, _Cubics =
+    typeof(BSpline(Constant())), typeof(BSpline(Linear())), typeof(BSpline(Cubic(Line(OnGrid()))))
+const _CardinalTable{N} = ScaledInterpolation{<:Any,N,<:Interpolations.BSplineInterpolation{
+    <:Any,N,<:Any,<:Union{_Nearest,_Tents,_Cubics}}}
 
-_separates(::SplinePSF{<:Any,<:_BSplineTable{2}}) = true
-_separates(::SplinePSF{<:Any,<:_BSplineTable{3}}) = true
-_separates(::SplinePSF{<:Any,<:_BSplineTable{3}}, ::Real) = true
+_separates(::SplinePSF{<:Any,<:_CardinalTable{2}}) = true
+_separates(::SplinePSF{<:Any,<:_CardinalTable{3}}) = true
+_separates(::SplinePSF{<:Any,<:_CardinalTable{3}}, ::Real) = true
 _lateral_limits(psf::SplinePSF) = (psf.x_min, psf.x_max), (psf.y_min, psf.y_max)
 
 # A table is a sum over B-spline coefficients c[l, k, m] with weights v(y)[l] v(x)[k] v(z)[m],
@@ -617,14 +620,8 @@ end
 
 # --- Pixel integrals ---
 
-# The tables whose spline is a sum of cardinal B-splines, one centered on every coefficient: what
-# the constructors above make. The integral of a pixel is then exact, for any step, any order and
-# a pixel that the end of the table cuts.
-const _Nearest, _Tents, _Cubics =
-    typeof(BSpline(Constant())), typeof(BSpline(Linear())), typeof(BSpline(Cubic(Line(OnGrid()))))
-const _CardinalTable{N} = ScaledInterpolation{<:Any,N,<:Interpolations.BSplineInterpolation{
-    <:Any,N,<:Any,<:Union{_Nearest,_Tents,_Cubics}}}
-
+# Of such a table the integral of a pixel is exact, for any step, any order and a pixel that the
+# end of the table cuts.
 _has_exact_pixels(::SplinePSF{<:Any,<:_CardinalTable}, z::Vararg{Real}) = true
 
 # Half the width of one B-spline, and its integral from -∞ to u, in steps of the table.
@@ -648,7 +645,7 @@ function _pixel_weights(spline, d, edges, center, lo, hi)
         clamp(Interpolations.coordlookup(range, inside), 1, length(range))
     end
     touched = map(1:(length(edges) - 1)) do i
-        a, b = _primal(at[i]), _primal(at[i + 1])
+        a, b = minmax(_primal(at[i]), _primal(at[i + 1]))    # edges may run downward
         a < b || return 1:0
         max(first(nodes), floor(Int, a - width) + 1):min(last(nodes), ceil(Int, b + width) - 1)
     end
@@ -672,7 +669,7 @@ function _exact_pixels!(result, psf::SplinePSF, edges_x, edges_y, x₀, y₀, z:
         ndims(spline) == 2 ? nothing : only(_axis_weights(spline, 3, depth, psf.z_min, psf.z_max)))
     return _sum_table!(result, plane, rows, wy, columns, wx, psf.least)
 end
-_span(ranges) = (lit = filter(!isempty, ranges); first(first(lit)):last(last(lit)))
+_span(ranges) = (lit = filter(!isempty, ranges); minimum(first, lit):maximum(last, lit))
 
 # The coefficients in reach, summed over depth, [row, column].
 _coefficient_plane(coefs, rows, columns, ::Nothing) = coefs[rows, columns]

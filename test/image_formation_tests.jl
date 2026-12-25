@@ -164,6 +164,23 @@ end
         table = SplinePSF(spot, across, across)
         centers = integrate_pixels(table, edges, edges, emitter; sampling = 1)
         @test centers[8, 11] ≈ 100 * 0.1^2 * table(0.05, -0.25)
+        for one in (Int32(1), 0x01, big(1))
+            @test integrate_pixels(table, edges, edges, emitter; sampling = one) == centers
+        end
+        @test_throws ArgumentError integrate_pixels(table, edges, edges, emitter; sampling = 0)
+        # Edges that run downward on both axes give the same pixels in the other order.
+        down = reverse(edges)
+        @test integrate_pixels(table, down, down, emitter) ≈
+            reverse(integrate_pixels(table, edges, edges, emitter)) rtol = 1.0e-12
+        # A table built by hand with another boundary takes points.
+        I = M.Interpolations
+        for kind in (I.Linear(I.Periodic()), I.Cubic(I.Periodic(I.OnGrid())), I.Quadratic(I.Flat(I.OnCell())))
+            spline = I.scale(I.interpolate(spot, I.BSpline(kind)), across, across)
+            hand = SplinePSF{Float64, typeof(spline)}(
+                spline, across, across, nothing, -1.0, 1.0, -1.0, 1.0, 0.0, 0.0, spot, 3)
+            @test worst(integrate_pixels(hand, edges, edges, emitter),
+                integrate_pixels(table, edges, edges, emitter)) < 0.02
+        end
         coarse = SplinePSF(AiryPSF(1.4, 0.6), -1.0:0.25:1.0, -1.0:0.25:1.0)
         @test all(>=(0), integrate_pixels(coarse, edges, edges, emitter))
         @test all(isnan, integrate_pixels(table, edges, edges, Emitter2D(NaN, 1.0, 1.0)))
@@ -184,6 +201,12 @@ end
         # The same edges stored in double precision after they were computed in single.
         wide = Float64.(IdealCamera(1024, 1024, 0.1f0).pixel_edges_x)
         @test get_pixel_size(IdealCamera(wide[301:365], wide[701:765])) ≈ 0.1 rtol = 1.0e-4
+        # And crops moved to the origin, which keep the rounding of where they were.
+        moved(i) = (part = wide[i:(i + 64)]; part .- part[1])
+        for i in 1:50:900
+            @test get_pixel_size(IdealCamera(moved(i), moved(961 - i))) ≈ 0.1 rtol = 1.0e-3
+            @test get_pixel_size(IdealCamera(Float32.(moved(i)), Float32.(moved(961 - i)))) ≈ 0.1 rtol = 1.0e-3
+        end
         # Edges added up one by one, and written with three decimals, with unequal counts.
         added(n) = accumulate(+, fill(0.1f0, n); init = 0.0f0)
         @test get_pixel_size(IdealCamera(added(1024), added(512))) ≈ 0.1f0

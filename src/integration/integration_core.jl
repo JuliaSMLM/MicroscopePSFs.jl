@@ -398,8 +398,9 @@ _all_finite(edges_x, edges_y, position::Vararg{Real}) =
 # by point otherwise.
 function _integrate_pixels_at!(result, f, psf, pixel_edges_x, pixel_edges_y,
         emitter_x, emitter_y, sampling, threaded, z::Vararg{Real,N}) where {N}
-    if f === _intensity && sampling !== 1 && _has_exact_pixels(psf, z...) &&
+    if f === _intensity && sampling != 1 && _has_exact_pixels(psf, z...) &&
             _all_finite(pixel_edges_x, pixel_edges_y, emitter_x, emitter_y, z...)
+        isnothing(sampling) || sampling >= 1 || _gauss_rule(sampling)    # says what is wrong
         _check_result_size(result, length(pixel_edges_x) - 1, length(pixel_edges_y) - 1)
         return _exact_pixels!(result, psf,
             _float_coordinates(pixel_edges_x), _float_coordinates(pixel_edges_y),
