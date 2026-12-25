@@ -1,3 +1,5 @@
+using Test, MicroscopePSFs
+
 # test/basic_psfs_tests.jl
 
 @testset "Basic PSFs" begin

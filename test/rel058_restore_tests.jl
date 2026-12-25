@@ -1,3 +1,12 @@
+using Test, MicroscopePSFs, HDF5, SpecialFunctions, ForwardDiff
+
+# Positions in Float32 and a photon count of any type.
+mutable struct MixedPhotonEmitter{P} <: MicroscopePSFs.AbstractEmitter
+    x::Float32
+    y::Float32
+    photons::P
+end
+
 @testset "0.5.8 restoration review" verbose = true begin
     M = MicroscopePSFs
     root = dirname(@__DIR__)
@@ -363,7 +372,7 @@
             "## Constructor and Parameters"
         )
         type_name = match(r"GaussianPSF\(σ::(\w+)\)", example)[1]
-        argument_type = Core.eval(Main, Meta.parse(type_name))
+        argument_type = Core.eval(@__MODULE__, Meta.parse(type_name))
         @test hasmethod(GaussianPSF, Tuple{argument_type})
         @test GaussianPSF(0.15) isa GaussianPSF
     end
@@ -1240,15 +1249,10 @@ end
     @testset "Integer photons with single-precision positions" begin
         # Before: the Gaussian route multiplied an integer photon count by Float32 pixel
         # fractions, so the image held Float32 products, unlike photons given as Float64.
-        @eval Main mutable struct MixedPhotonEmitter{P} <: MicroscopePSFs.AbstractEmitter
-            x::Float32
-            y::Float32
-            photons::P
-        end
         ex, ey = Float32[-0.1, 0.05, 0.25], Float32[-0.15, 0.0, 0.2]
         for psf in (GaussianPSF(0.13f0), AiryPSF(1.4f0, 0.6f0)), I in (Int, Int8, UInt16)
-            whole = Main.MixedPhotonEmitter(0.01f0, -0.02f0, I(100))
-            floating = Main.MixedPhotonEmitter(0.01f0, -0.02f0, 100.0)
+            whole = MixedPhotonEmitter(0.01f0, -0.02f0, I(100))
+            floating = MixedPhotonEmitter(0.01f0, -0.02f0, 100.0)
             image = integrate_pixels(psf, ex, ey, whole; threaded = false)
             @test image == integrate_pixels(psf, ex, ey, floating; threaded = false)
             @test eltype(image) == Float64
@@ -1263,7 +1267,7 @@ end
         for psf in (AiryPSF(1.4f0, 0.6f0), GaussianPSF(0.13f0))
             into(photons) = (image = zeros(Float32, 2, 2);
                 M.integrate_pixels!(image, psf, ex, ey,
-                    Main.MixedPhotonEmitter(0.01f0, -0.02f0, photons); threaded = false);
+                    MixedPhotonEmitter(0.01f0, -0.02f0, photons); threaded = false);
                 image)
             @test into(Int32(16777217)) == into(16777217.0)
             @test into(Int64(10)^12) == into(1.0e12)

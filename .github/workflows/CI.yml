@@ -47,6 +47,23 @@ jobs:
           files: lcov.info
           token: ${{ secrets.CODECOV_TOKEN }}  # add as repo secret to enable coverage uploads
           fail_ci_if_error: false  # coverage upload is best-effort; don't fail CI when it can't upload
+  qa:
+    name: QA
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: write # needed to allow julia-actions/cache to proactively delete old caches that it has created
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@v2
+      - uses: julia-actions/julia-buildpkg@v1
+      - uses: julia-actions/julia-runtest@v1
+        env:
+          GROUP: QA
   docs:
     name: Documentation
     runs-on: ubuntu-latest

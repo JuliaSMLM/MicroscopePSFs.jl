@@ -1,3 +1,5 @@
+using Test, MicroscopePSFs
+
 # test/aberration_tests.jl
 
 @testset "Zernike Coefficients" begin

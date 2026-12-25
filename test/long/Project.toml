@@ -1,9 +1,5 @@
 [deps]
 Enzyme = "7da242da-08ed-463a-9acd-ee780be4f1d9"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
-MicroscopePSFs = "de9ac726-48a4-48ab-84b0-1c03c7c18929"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 Zygote = "e88e6eb3-aa80-5325-afca-941959d7151f"
-
-[sources]
-MicroscopePSFs = {path = "../.."}

@@ -1,7 +1,7 @@
 # Derivatives where a coordinate sits exactly on an edge, and at the center of an AiryPSF.
 # ForwardDiff orders two equal numbers by their derivatives, so a comparison with an edge can go
 # either way there: every check runs with a derivative of either sign.
-using ForwardDiff
+using Test, MicroscopePSFs, ForwardDiff
 
 @testset "Derivatives at edges and centers" verbose = true begin
     dual(u, seed) = ForwardDiff.Dual{:edge}(u, seed)

@@ -1,6 +1,6 @@
 # A PSF on a grid of points gives the values it has at each point, and an image from the grid
 # is the image integrated point by point.
-using ForwardDiff
+using Test, MicroscopePSFs, ForwardDiff
 
 # A PSF type that only defines its values.
 struct RampPSF <: MicroscopePSFs.Abstract2DPSF{Float64} end

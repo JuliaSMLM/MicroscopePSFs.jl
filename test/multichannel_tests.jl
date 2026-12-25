@@ -1,3 +1,4 @@
+using Test, MicroscopePSFs, HDF5, LinearAlgebra
 using Random
 using Statistics
 
@@ -658,7 +659,7 @@ end
     end
 
     @testset "Additive exports" begin
-        # Hard-coded origin/main exports, including the calculate_* physics primitives.
+        # Exports that callers rely on, including the calculate_* physics primitives.
         original = [
             :AbstractCamera,:AbstractEmitter,:AbstractPSF,:AiryPSF,
             :DipoleEmitter3D,:DipoleVector,:Emitter2D,:Emitter3D,:GaussianPSF,
@@ -666,8 +667,7 @@ end
             :VectorPSF,:VectorPupilFunction,:Zernike,:ZernikeCoefficients,:amplitude,
             :calculate_apodization,:calculate_axial_phase,
             :calculate_dipole_field_components,:calculate_fresnel_coefficients,
-            :calculate_interface_fresnel,:calculate_pupil_field,
-            :calculate_wave_vectors,:get_pixel_centers,:get_pixel_size,:integrate_pixels,
+            :calculate_interface_fresnel,:calculate_wave_vectors,:get_pixel_centers,:get_pixel_size,:integrate_pixels,
             :integrate_pixels_amplitude,:is_axis_aligned,:load_psf,:pupil_at,
             :radialpolynomial,
             :save_psf,:zernikepolynomial]

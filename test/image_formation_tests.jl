@@ -1,4 +1,5 @@
 # How images are formed from the optics, and inputs that used to be taken without a word.
+using Test, MicroscopePSFs
 
 # A PSF type of the user's own, which the package knows nothing about.
 struct OwnDipolePSF <: MicroscopePSFs.Abstract3DPSF{Float64}

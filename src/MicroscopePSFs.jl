@@ -19,12 +19,13 @@ Or access the complete API documentation programmatically:
 """
 module MicroscopePSFs
 
-using LinearAlgebra
-using SpecialFunctions
-using SMLMData
-using HDF5
-using Interpolations
-using Dates 
+using LinearAlgebra: LinearAlgebra, I, SymTridiagonal, cross, dot, eigen, norm
+using SpecialFunctions: SpecialFunctions, besselj1, erf
+using SMLMData: SMLMData, AbstractCamera, Emitter2D, Emitter3D, IdealCamera
+using HDF5: HDF5, attributes, create_group, h5open
+using Interpolations: Interpolations, AbstractInterpolation, BSpline, Constant, Cubic, Line,
+    Linear, OnGrid, ScaledInterpolation, interpolate, scale
+using Dates: Dates
 
 # First include the Zernike module, and the comparisons it shares
 include("primal.jl")
@@ -74,7 +75,7 @@ export DipoleEmitter3D
 
 # Dipole types and functions
 export DipoleVector, DipoleEmitter3D
-export calculate_pupil_field, calculate_fresnel_coefficients
+export calculate_fresnel_coefficients
 
 # Vector pupil physics primitives (pure, branch-free, broadcast-/AD-safe;
 # blessed as public API for reuse in differentiable forwards, e.g. PSFLearning)

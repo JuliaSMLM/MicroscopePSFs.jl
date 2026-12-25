@@ -4,6 +4,7 @@
 /dev/Manifest.toml
 /examples/Manifest.toml
 /docs/build/
+/dev/output/
 .vscode/*
 /examples/Manifest.toml
 .ipynb_checkpoints

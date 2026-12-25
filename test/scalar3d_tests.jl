@@ -1,3 +1,5 @@
+using Test, MicroscopePSFs
+
 # test/scalar3d_tests.jl
 
 @testset "ScalarPSF" begin

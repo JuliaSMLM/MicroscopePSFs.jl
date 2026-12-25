@@ -1,3 +1,5 @@
+using Test, MicroscopePSFs, HDF5
+
 # test/io_tests.jl
 
 @testset "I/O Functionality Tests" begin

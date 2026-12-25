@@ -1,5 +1,5 @@
 using Logging: with_logger
-using ForwardDiff
+using Test, MicroscopePSFs, HDF5, SpecialFunctions, ForwardDiff
 
 @testset "0.5.8 sweep" verbose = true begin
     M = MicroscopePSFs

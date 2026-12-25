@@ -1,3 +1,5 @@
+using Test, MicroscopePSFs
+
 # test/multi_emitter_tests.jl
 
 @testset "Multi-Emitter Integration" begin

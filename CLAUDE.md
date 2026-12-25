@@ -1,15 +1,13 @@
 # MicroscopePSFs Development Guide
 
 ## Build & Test Commands
-- Run all tests: `julia --project -e "using Pkg; Pkg.test()"`
-- Run specific test: Create a custom script with specific testset, e.g.:
-```julia
-using Test, MicroscopePSFs
-@testset "MyTest" begin
-    # Test code here
-end
-```
-- Run the derivative checks with Enzyme and Zygote before a pull request: see `test/long/enzyme_and_zygote.jl`
+- Run the tests GitHub runs (`Core`): `julia --project -e "using Pkg; Pkg.test()"`
+- Run another group: set `GROUP` to `QA` (Aqua, ExplicitImports, docstrings), `Long` (Enzyme and Zygote, on a lab
+  computer) or `Everything`. The groups are the folders of `test/`, declared in `test/test_groups.toml`
+- Run single files: `LAB_TEST_FILES="scalar3d_tests.jl,io_tests.jl"` beside the same command
+- `test/runtests.jl` is the lab's runner, the same in every package: do not edit it. It runs every `.jl` file of a group in
+  a module of its own, so a test file starts with its own `using` lines and relies on no other file
+- Run `Everything` with the newest Julia and with 1.10 before a pull request
 - Build docs: `julia --project=docs/ docs/make.jl`
 
 ## Style Guidelines

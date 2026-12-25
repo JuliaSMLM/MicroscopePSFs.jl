@@ -1,3 +1,5 @@
+using Test, MicroscopePSFs
+
 # test/support_region_tests.jl
 
 @testset "Support Region Optimization" begin

@@ -1,6 +1,6 @@
 using Test, MicroscopePSFs, HDF5
 import Base.CoreLogging as Logging
-include("angular_reference.jl")
+include("long/helpers/angular_reference.jl")
 
 part5_fields(p::VectorPupilFunction) = (copy(p.Ex.field), copy(p.Ey.field))
 

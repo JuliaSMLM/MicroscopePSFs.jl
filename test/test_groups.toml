@@ -1,0 +1,11 @@
+# Test groups (the lab's test runner, runtests.jl): every group declared here has a test file, and
+# every folder under test/ is the folder of a group.
+#   Core   test/*.jl     what Pkg.test() and GitHub run
+#   QA     test/qa/      Aqua, ExplicitImports and docstrings; its own job on GitHub
+#   Long   test/long/    derivatives with Enzyme and Zygote, in an environment of their own; lab computer
+
+[Core]
+
+[QA]
+
+[Long]

@@ -1,8 +1,6 @@
 # Derivatives by Enzyme and Zygote, against ForwardDiff. They have their own environment and take
-# about four minutes, so a lab computer runs them, not GitHub. From the folder of the package,
-# with the newest Julia and with 1.10, since Enzyme has failed on one and not on the other:
-#     julia --project=test/long -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate()'
-#     julia --project=test/long test/long/enzyme_and_zygote.jl
+# about four minutes, so a lab computer runs them, not GitHub: GROUP=Long for Pkg.test. Run them
+# with the newest Julia and with 1.10, since Enzyme has failed on one and not on the other.
 using MicroscopePSFs, Test
 using ForwardDiff, Enzyme, Zygote
 

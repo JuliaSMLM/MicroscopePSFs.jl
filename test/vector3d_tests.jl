@@ -1,3 +1,5 @@
+using Test, MicroscopePSFs
+
 # test/vector3d_tests.jl
 
 @testset "VectorPSF" begin

@@ -1,3 +1,5 @@
+using Test, MicroscopePSFs
+
 let
     # Gauss-Legendre points and weights on [-1, 1] (Abramowitz and Stegun, table 25.4).
     rules = Dict(

@@ -1,3 +1,5 @@
+using Test, MicroscopePSFs
+
 # test/thread_tests.jl
 
 @testset "Threading Options" begin

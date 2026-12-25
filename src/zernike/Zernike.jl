@@ -14,8 +14,6 @@ Note: This module uses Noll indexing and normalization throughout.
 """
 module Zernike
 
-using LinearAlgebra
-using SpecialFunctions  # For Bessel functions
 using ..MicroscopePSFs: _primal
 
 # Type exports

@@ -1,3 +1,5 @@
+using Test, MicroscopePSFs
+
 # test/spline_psf_tests.jl
 
 @testset "SplinePSF" begin
