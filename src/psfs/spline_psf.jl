@@ -660,7 +660,7 @@ function _pixel_weights(spline, d, edges, center, lo, hi)
 end
 
 # Summed over depth first, then over y, then over x, as in `_SplineGrid`.
-function _exact_pixels!(result, psf::SplinePSF, edges_x, edges_y, x₀, y₀, z::Vararg{Real})
+function _exact_pixels!(result, psf::SplinePSF, edges_x, edges_y, x₀, y₀, z::Vararg{Real,N}) where {N}
     fill!(result, 0)
     spline = psf.spline
     depth = ndims(spline) == 3 && isempty(z) ? (0.0,) : z

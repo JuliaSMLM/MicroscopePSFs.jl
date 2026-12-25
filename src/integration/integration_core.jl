@@ -379,19 +379,13 @@ function _integrate_pixels_generic!(
     threaded::Bool=true
 )
     _check_emitter(psf, emitter)
-    # An integer z becomes floating point, as the lateral coordinates do.
-    z = supports_3d(psf) && has_z_coordinate(emitter) ? (_float_coordinate(emitter.z),) : ()
-    if f === _intensity && sampling !== 1 && _has_exact_pixels(psf, z...) &&
-            _all_finite(pixel_edges_x, pixel_edges_y, emitter.x, emitter.y, z...)
-        _check_result_size(result, length(pixel_edges_x) - 1, length(pixel_edges_y) - 1)
-        return _exact_pixels!(result, psf,
-            _float_coordinates(pixel_edges_x), _float_coordinates(pixel_edges_y),
-            _float_coordinate(emitter.x), _float_coordinate(emitter.y), z...)
+    if supports_3d(psf) && has_z_coordinate(emitter)
+        # An integer z becomes floating point, as the lateral coordinates do.
+        return _integrate_pixels_at!(result, f, psf, pixel_edges_x, pixel_edges_y,
+            emitter.x, emitter.y, sampling, threaded, _float_coordinate(emitter.z))
     end
-    points = _points_per_axis(sampling, psf,
-        max(_widest_pixel(pixel_edges_x), _widest_pixel(pixel_edges_y)))
     return _integrate_pixels_at!(result, f, psf, pixel_edges_x, pixel_edges_y,
-        emitter.x, emitter.y, points, threaded, z...)
+        emitter.x, emitter.y, sampling, threaded)
 end
 
 # Whether `_exact_pixels!` has a method for this PSF: a table is a sum of polynomials, whose
@@ -400,9 +394,19 @@ _has_exact_pixels(::AbstractPSF, z::Vararg{Real}) = false
 _all_finite(edges_x, edges_y, position::Vararg{Real}) =
     all(isfinite, edges_x) && all(isfinite, edges_y) && all(isfinite, position)
 
-# On the grid of all rule points where the PSF has one, and point by point otherwise.
+# Exactly where the PSF allows it, on the grid of all rule points where it has one, and point
+# by point otherwise.
 function _integrate_pixels_at!(result, f, psf, pixel_edges_x, pixel_edges_y,
-        emitter_x, emitter_y, points, threaded, z::Vararg{Real,N}) where {N}
+        emitter_x, emitter_y, sampling, threaded, z::Vararg{Real,N}) where {N}
+    if f === _intensity && sampling !== 1 && _has_exact_pixels(psf, z...) &&
+            _all_finite(pixel_edges_x, pixel_edges_y, emitter_x, emitter_y, z...)
+        _check_result_size(result, length(pixel_edges_x) - 1, length(pixel_edges_y) - 1)
+        return _exact_pixels!(result, psf,
+            _float_coordinates(pixel_edges_x), _float_coordinates(pixel_edges_y),
+            _float_coordinate(emitter_x), _float_coordinate(emitter_y), z...)
+    end
+    points = _points_per_axis(sampling, psf,
+        max(_widest_pixel(pixel_edges_x), _widest_pixel(pixel_edges_y)))
     if _on_fast_grid(psf, pixel_edges_x, pixel_edges_y, z...) &&
             isfinite(emitter_x) && isfinite(emitter_y)
         _check_result_size(result, length(pixel_edges_x) - 1, length(pixel_edges_y) - 1)
