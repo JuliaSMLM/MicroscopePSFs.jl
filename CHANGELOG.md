@@ -3,6 +3,20 @@
 Changes a caller has to act on. Full notes for every version are on the
 [releases page](https://github.com/JuliaSMLM/MicroscopePSFs.jl/releases).
 
+## [Unreleased]
+
+- `PlanePSF(psf; dz)` of a `VectorPSF` whose NA exceeds `n_medium` keeps the light of the emitter's own depth.
+  `dz` moved the emitter in depth as well, which changed the light past the critical angle: at NA 1.4 in water, a
+  plane shifted by 0.4 μm held 21 percent too little light for an emitter 0.05 μm above the coverslip, and a depth
+  fitted with it and an unshifted plane came out 56 nm too deep (14 nm at 0.15 μm, 4 nm too shallow at 0.3 μm).
+  Such a plane refuses emitter depths below the coverslip, whatever its `dz`; it refused depths below `-dz`. Code
+  that used `dz` to count z from another depth should add that depth to the z of the emitter instead.
+- A `z_offset` of a `MultiChannelPSF` on such a PSF, and either kind of shift on a table made from one, still move the
+  emitter in depth and now warn. Use `PlanePSF(psf; dz)`, or a table made from it, as the channel.
+- `update_pupils!` of a `VectorPSF` that stores both a pupil and coefficients rebuilds from the pupil, as before, and
+  now warns when the coefficients differ from it by more than 0.1 percent; a change of them was dropped in silence.
+- An emitter at `NaN` gives an image of `NaN` with a radius in `support` too, where it was left out.
+
 ## [0.5.8] - 2026-12-25
 
 Comparisons are with 0.5.7, at NA 1.4 and wavelength 0.6 μm.

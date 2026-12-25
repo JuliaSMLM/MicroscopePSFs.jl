@@ -55,6 +55,7 @@ Get the pixel indices that overlap with the support region.
 # Returns
 - Tuple of (i_range, j_range) with pixel indices that cover the support region
   If the support region doesn't overlap with the camera, returns empty ranges
+  A radius around an emitter at `NaN` covers the full image, which is then `NaN`
 """
 function get_pixel_indices(
     pixel_edges_x::AbstractVector,
@@ -64,7 +65,7 @@ function get_pixel_indices(
 )
     if support isa Real
         # Convert radius to rectangular region
-        if isinf(support)
+        if isinf(support) || isnan(emitter.x) || isnan(emitter.y)
             # Use full grid
             return 1:length(pixel_edges_x)-1, 1:length(pixel_edges_y)-1
         else

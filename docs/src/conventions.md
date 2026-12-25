@@ -109,8 +109,8 @@ grows quickly beyond, and the image stops resembling a PSF at a few times the li
 For a `VectorPSF`, z is the emitter's depth above the coverslip, not a defocus. When the
 numerical aperture exceeds the sample's refractive index (`n_medium`), the pupil carries
 evanescent waves, which decay above the coverslip and would grow without bound below it, making
-light. Such a PSF refuses depths below 0, counting a `PlanePSF` offset in the depth; to focus
-elsewhere, set `z_stage`. A `FourPiPSF` refuses such arms, since its mirrored arm sees the
+light. Such a PSF refuses depths below 0; to focus elsewhere, set `z_stage`, or use a `PlanePSF`,
+whose `dz` moves the focus and leaves the depth. A `FourPiPSF` refuses such arms, since its mirrored arm sees the
 negative depth.
 
 Pixel integration converts integer and rational pixel edges, emitter positions (x, y and z) and

@@ -251,7 +251,7 @@ _psf_dipole(psf::VectorPSF) = length(psf.vector_pupils) == 1 ? psf.dipole : noth
     _calculate_field_amplitude(
         pupil::VectorPupilFunction,
         nₐ::Real, λ::Real, n_medium::Real, n_coverslip::Real, n_immersion::Real, z_stage::Real,
-        x::Real, y::Real, z::Real)
+        x::Real, y::Real, z::Real, focus::Real=z)
 
 Internal helper function to compute complex vector amplitude at given position.
 
@@ -260,6 +260,7 @@ Internal helper function to compute complex vector amplitude at given position.
 - `nₐ`, `λ`, `n_medium`, `n_coverslip`, `n_immersion`: Optical parameters 
 - `z_stage`: Distance the sample stage was moved toward the objective
 - `x, y, z`: Position in microns
+- `focus`: `z` plus the focus shift of a detection plane, see `_plane_depth`
 
 # Returns
 - Vector [Ex, Ey] of complex field amplitudes
@@ -271,16 +272,17 @@ Internal helper function to compute complex vector amplitude at given position.
 function _calculate_field_amplitude(
     pupil::VectorPupilFunction,
     nₐ::Real, λ::Real, n_medium::Real, n_coverslip::Real, n_immersion::Real, z_stage::Real,
-    x::Real, y::Real, z::Real)
+    x::Real, y::Real, z::Real, focus::Real=z)
     
     # Initialize result vector [Ex, Ey]
+    z, focus = promote(z, focus)
     T = promote_type(real(eltype(pupil.Ex.field)), typeof(x), typeof(y), typeof(z))
     result = zeros(Complex{T}, 2)
     if isnan(x) || isnan(y) || isnan(z)
         return fill!(result, Complex{T}(NaN, NaN))
     end
     _check_depth(z, _lowest_depth(nₐ, n_medium))
-    _check_vector_defocus(pupil, nₐ, λ, n_medium, n_immersion, z_stage, z)
+    _check_vector_defocus(pupil, nₐ, λ, n_medium, n_immersion, z_stage, focus)
     halfwidth = _alias_free_halfwidth(pupil)
     if _outside_field_window(x, halfwidth) || _outside_field_window(y, halfwidth)
         return result
@@ -304,7 +306,8 @@ function _calculate_field_amplitude(
 
         # Calculate total phase with position dependence
         lateral_phase = kx * x + ky * y
-        axial_phase = calculate_axial_phase(z, z_stage, kz_medium, kz_coverslip, kz_immersion)
+        axial_phase = calculate_axial_phase(_plane_depth(kz_medium, z, focus), z_stage,
+            kz_medium, kz_coverslip, kz_immersion)
         total_phase = 2π * (lateral_phase + axial_phase)
 
         # Apply phase to pre-calculated pupil field
@@ -317,6 +320,12 @@ function _calculate_field_amplitude(
 
     return result
 end
+
+# The depth that a wave of the pupil shows in a detection plane. The focus shift of the plane
+# turns the phase of the waves that travel in the sample. The waves past the critical angle
+# decay there instead, and how much of their light is collected is set by the depth of the
+# emitter, whatever the plane.
+_plane_depth(kz_medium, z, focus) = iszero(imag(kz_medium)) ? focus : z
 
 _check_vector_defocus(pupil, nₐ, λ, n_medium, n_immersion, z_stage, z) =
     _check_defocus_sampling(kpixelsize(pupil), size(pupil.Ex.field, 1),
@@ -382,9 +391,11 @@ function (psf::VectorPSF)(x::Real, y::Real, z::Real)
 end
 
 # The public docstring is on the generic function in src/interfaces.jl.
-function dipole_fields(psf::VectorPSF, x::Real, y::Real, z::Real)
+dipole_fields(psf::VectorPSF, x::Real, y::Real, z::Real) =
+    _in_plane(dipole_fields, psf, x, y, z, z)
+function _in_plane(::typeof(dipole_fields), psf::VectorPSF, x, y, z, focus)
     return [_calculate_field_amplitude(v, psf.nₐ, psf.λ, psf.n_medium,
-        psf.n_coverslip, psf.n_immersion, psf.z_stage, x, y, z)
+        psf.n_coverslip, psf.n_immersion, psf.z_stage, x, y, z, focus)
         for v in psf.vector_pupils]
 end
 
@@ -393,16 +404,20 @@ end
 _separates(::VectorPSF, ::Real) = true
 _lateral_limits(psf::VectorPSF) = _window_limits(first(psf.vector_pupils))
 
-function _dipole_field_grids(psf::VectorPSF{T}, xs, ys, z::Real) where {T}
+_dipole_field_grids(psf::VectorPSF, xs, ys, z::Real) =
+    _in_plane(_dipole_field_grids, psf, xs, ys, z, z)
+function _in_plane(::typeof(_dipole_field_grids), psf::VectorPSF{T}, xs, ys, z, focus) where {T}
+    z, focus = promote(z, focus)
     p = first(psf.vector_pupils)    # all share their optics and grid
     # Not refused below the coverslip, where a table has samples; an image checks its emitter.
-    _check_vector_defocus(p, psf.nₐ, psf.λ, psf.n_medium, psf.n_immersion, psf.z_stage, z)
+    _check_vector_defocus(p, psf.nₐ, psf.λ, psf.n_medium, psf.n_immersion, psf.z_stage, focus)
     N, kmax_val, halfwidth = size(p.Ex.field, 1), psf.nₐ / psf.λ, _alias_free_halfwidth(p)
     kpixel, center = 2 * kmax_val / (N - 1), (N + 1) / 2
     axial = map(CartesianIndices(p.Ex.field)) do I
         _, _, kr2, inside = _vector_pupil_sample(I[2], I[1], center, kpixel, kmax_val^2)
         kz = calculate_wave_vectors(kr2, psf.λ, psf.n_medium, psf.n_coverslip, psf.n_immersion)
-        phase = cis(2π * calculate_axial_phase(z, psf.z_stage, kz...))
+        phase = cis(2π * calculate_axial_phase(
+            _plane_depth(first(kz), z, focus), psf.z_stage, kz...))
         inside ? phase * kpixel^2 : zero(phase)
     end
     waves_x, waves_y = (_lateral_waves(u, N, kpixel, halfwidth) for u in (xs, ys))
@@ -474,7 +489,8 @@ This is useful after modifying aberrations to regenerate the pupil fields.
 - Updated VectorPSF
 
 # Notes
-- Requires either stored Zernike coefficients or a base pupil
+- Requires either stored Zernike coefficients or a base pupil. Where both are stored, the
+  base pupil is used, with a warning when the coefficients differ from it by more than 0.1 percent
 - For rotating dipoles (multiple pupils), updates each pupil with the appropriate dipole orientation
 - Returns the updated PSF for method chaining
 """
@@ -483,6 +499,13 @@ function update_pupils!(psf::VectorPSF)
     if isnothing(psf.base_pupil) && isnothing(psf.zernike_coeffs)
         throw(ArgumentError("Cannot update pupil: no base pupil or Zernike coefficients stored"))
     end
+
+    isnothing(psf.base_pupil) || isnothing(psf.zernike_coeffs) ||
+        _same_pupil(psf.base_pupil, PupilFunction(psf.nₐ, psf.λ, psf.n_medium,
+            psf.zernike_coeffs; grid_size=size(psf.base_pupil.field, 1))) ||
+        @warn "The stored base_pupil and Zernike coefficients give different aberrations, and " *
+            "the PSF has that of base_pupil. To use changed coefficients, build a new " *
+            "VectorPSF from them" _id = (:aberration, objectid(psf.base_pupil)) maxlog = 1
 
     # If we have Zernike coefficients but no base pupil, create it
     updated_base_pupil = psf.base_pupil

@@ -119,7 +119,7 @@ function SplinePSF(psf_stack::AbstractArray{<:Real,3},
 end
 
 # Emitters below `lowest` are outside the table; samples there only hold the spline steady.
-function _table_3d(psf_stack, x_range, y_range, z_range, order, lowest=-Inf)
+function _table_3d(psf_stack, x_range, y_range, z_range, order, lowest=-Inf, coverslip=-Inf)
     # Convert ranges to StepRangeLen{Float64} for consistent type
     x_range_f64 = convert(StepRangeLen{Float64}, x_range)
     y_range_f64 = convert(StepRangeLen{Float64}, y_range)
@@ -148,7 +148,7 @@ function _table_3d(psf_stack, x_range, y_range, z_range, order, lowest=-Inf)
         Float64(first(x_range_f64)), Float64(last(x_range_f64)),
         Float64(first(y_range_f64)), Float64(last(y_range_f64)),
         max(Float64(first(z_range_f64)), lowest), Float64(last(z_range_f64)),
-        grid_copy, order)
+        grid_copy, order, _least(grid_copy), coverslip)
 end
 
 # The first plane to sample when plane i is the first that is imaged. A cubic spline is off by 1 to 2
@@ -165,6 +165,11 @@ function _first_plane(psf, z_range, i, lowest)
     below = z_range[i] > lowest + _DEPTH_ROUNDING ? i - 1 : i    # the coverslip may lie between two
     return max(1, decay < 2 ? below - 2 : below)
 end
+
+# z of the coverslip a PSF images from, or -Inf where the depth of an emitter does not set how much
+# of its light is collected.
+_coverslip(psf::AbstractPSF) = Float64(_lowest_depth(psf))
+_coverslip(psf::SplinePSF) = Float64(psf.coverslip)
 
 # What to sample for a table, the lowest depth it images and the lowest it may sample. A table
 # with samples below its coverslip lends them to a table made from it, where it is dark itself.
@@ -293,7 +298,8 @@ function SplinePSF(psf::AbstractPSF,
     stack = view(psf_stack, :, :, imaged)
     _warn_dropped_light(psf, stack, x_range, y_range, z_range[imaged])
     _warn_stack_scale(stack, x_range, y_range)
-    return _table_3d(psf_stack, x_range, y_range, z_range, order, lowest - _DEPTH_ROUNDING)
+    return _table_3d(psf_stack, x_range, y_range, z_range, order, lowest - _DEPTH_ROUNDING,
+        _coverslip(psf))
 end
 
 """
@@ -321,7 +327,6 @@ function SplinePSF(psf::AbstractPSF,
                   y_range::AbstractRange;
                   order::Integer=3)
     # Sample the PSF on the grid (at z=0 for 3D PSFs)
-    supports_3d(psf) && _check_depth(0.0, _lowest_depth(psf))
     psf_stack = _sample_psf_2d(psf, x_range, y_range)
     _warn_dropped_light(psf, psf_stack, x_range, y_range, 0.0:0.0)
     
