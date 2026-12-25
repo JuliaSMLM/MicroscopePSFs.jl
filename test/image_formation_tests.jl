@@ -75,6 +75,15 @@ end
         end
     end
 
+    @testset "Rational edges and positions" begin
+        edges = 0:1//10:16//10
+        for psf in (GaussianPSF(0.13), AiryPSF(1.4, 0.6), ScalarPSF(1.4, 0.6, 1.518; grid_size = 16))
+            image = integrate_pixels(psf, edges, edges, Emitter3D(41//50, 79//100, 3//10, 1000//1))
+            @test image ≈ integrate_pixels(
+                psf, Float64.(edges), Float64.(edges), Emitter3D(0.82, 0.79, 0.3, 1000.0))
+        end
+    end
+
     @testset "Too few points for the pixel warns" begin
         image(width; sampling) = integrate_pixels(
             AiryPSF(1.4, 0.6), [0.0, width], [0.0, width], Emitter2D(0.0, 0.0, 1.0); sampling
@@ -159,6 +168,21 @@ end
         @test_logs SplinePSF(VectorPSF(1.49, 0.6; grid_size = 32), far, far, -0.4:0.1:0.4)
         @test_throws r"below 0.0 μm, the coverslip" SplinePSF(psf, across, across, -0.4:0.1:-0.1)
         @test_throws r"below 0.2 μm" SplinePSF(plane(-0.2), across, across)
+        # A table made from a table is as accurate, and dark in the same places.
+        lens = VectorPSF(1.4, 0.6, DipoleVector(0.0, 0.0, 1.0); grid_size = 32)
+        first_table = SplinePSF(lens; lateral_range = 1.0)
+        shown = -0.5:0.1:0.5
+        for (source, dz, z_range) in (
+                (first_table, 0.0, first_table.z_range), (first_table, 0.0, -0.4:0.1:0.8),
+                (first_table, 0.0, 0.0:0.1:0.8), (PlanePSF(first_table; dz = -0.2), -0.2, 0.0:0.1:0.8),
+            )
+            table = SplinePSF(source, across, across, z_range)
+            for z in (0.0, 0.05, 0.15)
+                @test worst([table(x, y, z - dz) for y in shown, x in shown],
+                    [lens(x, y, z) for y in shown, x in shown]) < (z_range[1] < -dz ? 0.007 : 0.02)
+            end
+            @test table(0.1, 0.2, -dz - 0.05) == 0
+        end
         # The faster the light falls with depth, the more a plane below the coverslip holds. It must
         # not pull off the table above, and the warning names a step that is fine enough.
         for (lens, decay, limit) in (

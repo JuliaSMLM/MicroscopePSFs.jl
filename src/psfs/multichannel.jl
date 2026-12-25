@@ -50,6 +50,10 @@ dipole_fields(p::PlanePSF, x::Real, y::Real, z::Real) =
 _lateral_scale(p::PlanePSF) = _lateral_scale(p.psf)
 _lowest_depth(p::PlanePSF) = _lowest_depth(p.psf) - p.dz
 _coverslip_decay(p::PlanePSF) = _coverslip_decay(p.psf)
+function _table_source(p::PlanePSF)
+    source, lowest, bottom = _table_source(p.psf)
+    return PlanePSF(source; dz = p.dz), lowest - p.dz, bottom - p.dz
+end
 _psf_dipole(p::PlanePSF) = _psf_dipole(p.psf)
 _plane_light(p::PlanePSF, z) = _plane_light(p.psf, z + p.dz)
 

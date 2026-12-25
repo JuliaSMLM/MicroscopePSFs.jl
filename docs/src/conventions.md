@@ -111,8 +111,8 @@ light. Such a PSF refuses depths below 0, counting a `PlanePSF` offset in the de
 elsewhere, set `z_stage`. A `FourPiPSF` refuses such arms, since its mirrored arm sees the
 negative depth.
 
-Pixel integration converts integer pixel edges, emitter positions (x, y and z), support radii
-and photon counts to floating point before any arithmetic. There, fixed-width integers such as
+Pixel integration converts integer and rational pixel edges, emitter positions (x, y and z) and
+photon counts, and integer support radii, to floating point before any arithmetic. There, fixed-width integers such as
 `Int`, `Int8` and `UInt8` give exactly the image of the same numbers given as `Float64`; a
 `BigInt` gives `BigFloat`. A PSF evaluated directly at integer coordinates gives finite,
 non-negative values; their number type is not promised.

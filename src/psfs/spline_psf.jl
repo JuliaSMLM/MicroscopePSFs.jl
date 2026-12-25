@@ -166,6 +166,17 @@ function _first_plane(psf, z_range, i, lowest)
     return max(1, decay < 2 ? below - 2 : below)
 end
 
+# What to sample for a table, the lowest depth it images and the lowest it may sample. A table
+# with samples below its coverslip lends them to a table made from it, where it is dark itself.
+_table_source(psf::AbstractPSF) = psf, Float64(_lowest_depth(psf)), -Inf
+function _table_source(psf::SplinePSF)
+    supports_3d(psf) && psf.z_min > first(psf.z_range) || return psf, -Inf, -Inf
+    bottom = first(psf.z_range)
+    whole = typeof(psf)(psf.spline, psf.x_range, psf.y_range, psf.z_range, psf.x_min, psf.x_max,
+        psf.y_min, psf.y_max, bottom, psf.z_max, psf.original_grid, psf.interp_order)
+    return whole, psf.z_min + _DEPTH_ROUNDING, bottom
+end
+
 # --- Core constructors for 2D PSFs ---
 
 """
@@ -270,14 +281,15 @@ function SplinePSF(psf::AbstractPSF,
                   y_range::AbstractRange,
                   z_range::AbstractRange;
                   order::Integer=3)
-    lowest = Float64(_lowest_depth(psf))
+    source, lowest, bottom = _table_source(psf)
     imaged = findall(>=(lowest - _DEPTH_ROUNDING), z_range)
     isempty(imaged) && throw(ArgumentError("The z range ends at $(last(z_range)) μm, below " *
         "$lowest μm, the coverslip of a VectorPSF whose NA exceeds n_medium. z is the depth " *
         "above the coverslip"))
-    start = _first_plane(psf, z_range, first(imaged), lowest)
+    start = max(_first_plane(psf, z_range, first(imaged), lowest),
+        findfirst(>=(bottom - _DEPTH_ROUNDING), z_range))
     z_range, imaged = z_range[start:end], imaged .- (start - 1)
-    psf_stack = _sample_psf_3d(psf, x_range, y_range, z_range)
+    psf_stack = _sample_psf_3d(source, x_range, y_range, z_range)
     stack = view(psf_stack, :, :, imaged)
     _warn_dropped_light(psf, stack, x_range, y_range, z_range[imaged])
     _warn_stack_scale(stack, x_range, y_range)
