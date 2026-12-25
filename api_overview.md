@@ -82,8 +82,8 @@ end
 
 # Zernike aberration coefficients
 struct ZernikeCoefficients{T}
-    phase::Vector{T}      # Phase coefficients (radians)
     mag::Vector{T}        # Magnitude coefficients
+    phase::Vector{T}      # Phase coefficients (radians)
 end
 ```
 
@@ -198,7 +198,7 @@ emitter = Emitter3D(x, y, z, photons)    # 3D
 # Generate image
 image = integrate_pixels(psf, camera, emitter)
 
-# With support region (faster computation)
+# Only within 0.5 microns of the emitter in x and in y (faster computation)
 image = integrate_pixels(psf, camera, emitter; support=0.5)
 
 # Multiple emitters
@@ -326,9 +326,8 @@ emitters = [
 # Generate image
 image = integrate_pixels(psf, camera, emitters; support=0.7)
 
-# Add noise (Poisson + Gaussian read noise)
-# Note: Use your preferred noise simulation method
-# For example: noisy_image = image + sqrt.(image) .* randn(size(image))  # Simple Poisson approximation
+# Add noise. Shot noise is Poisson; for bright pixels a Gaussian of the same variance is close:
+# noisy_image = image .+ sqrt.(image) .* randn(size(image))
 noisy_image = image .+ 0.01 * randn(size(image))  # Gaussian read noise
 ```
 
@@ -355,7 +354,7 @@ camera = IdealCamera(64, 64, 0.1)
 for (i, z) in enumerate(z_positions)
     emitter = Emitter3D(3.2, 3.2, z, 1000.0)
     image = integrate_pixels(psf_tetrapod, camera, emitter)
-    # PSF rotates with z, enabling 3D localization
+    # The shape of the PSF changes with z, enabling 3D localization
 end
 ```
 
@@ -368,7 +367,7 @@ using MicroscopePSFs
 psf = ScalarPSF(1.4, 0.532, 1.52)
 
 # Compute FWHM at focus
-x = -1.0:0.01:1.0
+x = -1.0:0.001:1.0
 y = 0.0
 z = 0.0
 intensity = [psf(xi, y, z) for xi in x]

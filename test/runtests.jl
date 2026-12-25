@@ -63,6 +63,7 @@ using HDF5
     include("psf_grid_tests.jl")
     include("edge_derivative_tests.jl")
     include("plane_focus_tests.jl")
+    include("table_and_edge_tests.jl")
 
     @testset "Release regressions" begin
         include("release_regression_tests.jl")

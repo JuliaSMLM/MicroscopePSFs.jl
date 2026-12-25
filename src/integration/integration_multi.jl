@@ -18,7 +18,7 @@ Integrate PSF intensity over camera pixels for multiple emitters with optional s
 - `pixel_edges_x`, `pixel_edges_y`: Arrays defining pixel edge coordinates
 - `emitters`: Vector of emitters with position information
 - `support`: Region to calculate for each emitter (default: Inf = full image)
-  - If Real: radius in microns around each emitter
+  - If Real: half the side of a square around each emitter, in microns
   - If Tuple: explicit (x_min, x_max, y_min, y_max) in microns (fixed region for all emitters)
 - `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
 - `threaded`: Whether to use multi-threading for integration (default: true)

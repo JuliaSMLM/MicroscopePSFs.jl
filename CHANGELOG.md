@@ -15,7 +15,18 @@ Changes a caller has to act on. Full notes for every version are on the
   emitter in depth and now warn. Use `PlanePSF(psf; dz)`, or a table made from it, as the channel.
 - `update_pupils!` of a `VectorPSF` that stores both a pupil and coefficients rebuilds from the pupil, as before, and
   now warns when the coefficients differ from it by more than 0.1 percent; a change of them was dropped in silence.
-- An emitter at `NaN` gives an image of `NaN` with a radius in `support` too, where it was left out.
+- An emitter at `NaN` gives an image of `NaN` with a finite `support` too, where it was left out.
+- `SplinePSF(psf)` of a `FourPiPSF` takes 8 planes to a fringe, an axial step of λ/(16n), where it took 0.1 μm: about
+  two to a fringe, off by up to 39 percent of the peak at 532 nm and 11 percent at 680 nm. Such a table is larger and
+  takes longer to make. A step above λ/(8n) given by the caller warns. The default step of a table made from a table
+  is that of its source where it is finer than 0.1 μm.
+- A point, pixel center or depth on the end of a table that rounds to just outside is on it: 0.1 + 0.2 is more than 0.3,
+  and an emitter 0.1 μm deep in a plane shifted by 0.2 μm was dark on a table to 0.3 μm.
+- Pixel edges that run downward, as of a mirrored camera, give the mirrored image. One axis of them gave negative
+  photons, and a `SplinePSF` a dark image.
+- New warnings: a `ScalarPSF` or `VectorPSF` given a pupil and another description of it that differ by a constant phase,
+  which shifts the fringes of a `FourPiPSF` made from it; `integrate_pixels` of an emitter without z on a `SplinePSF`
+  whose z range leaves out 0, which is dark. The warning about light lost by a small table counts the samples on its rim by half.
 
 ## [0.5.8] - 2026-12-25
 

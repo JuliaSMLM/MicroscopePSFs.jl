@@ -50,12 +50,13 @@ Get the pixel indices that overlap with the support region.
 # Arguments
 - `pixel_edges_x`, `pixel_edges_y`: Arrays defining pixel edge coordinates
 - `emitter`: Emitter with position information
-- `support`: Region of interest, either a radius or explicit bounds (x_min, x_max, y_min, y_max)
+- `support`: Region of interest, either half the side of a square around the emitter or explicit
+  bounds (x_min, x_max, y_min, y_max)
 
 # Returns
 - Tuple of (i_range, j_range) with pixel indices that cover the support region
   If the support region doesn't overlap with the camera, returns empty ranges
-  A radius around an emitter at `NaN` covers the full image, which is then `NaN`
+  A square around an emitter at `NaN` covers the full image, which is then `NaN`
 """
 function get_pixel_indices(
     pixel_edges_x::AbstractVector,
@@ -64,36 +65,41 @@ function get_pixel_indices(
     support::Union{Real,Tuple{<:Real,<:Real,<:Real,<:Real}}
 )
     if support isa Real
-        # Convert radius to rectangular region
+        # Convert to rectangular region
         if isinf(support) || isnan(emitter.x) || isnan(emitter.y)
             # Use full grid
             return 1:length(pixel_edges_x)-1, 1:length(pixel_edges_y)-1
         else
-            # Define region around emitter; integer positions and radii become floating
+            # Define region around emitter; integer positions and sizes become floating
             # point first, so the bounds cannot wrap.
             x₀, y₀ = _float_coordinate(emitter.x), _float_coordinate(emitter.y)
-            radius = _float_coordinate(support)
-            x_min = x₀ - radius
-            x_max = x₀ + radius
-            y_min = y₀ - radius
-            y_max = y₀ + radius
+            half = _float_coordinate(support)
+            x_min = x₀ - half
+            x_max = x₀ + half
+            y_min = y₀ - half
+            y_max = y₀ + half
         end
     else
         # Explicit region provided as tuple
         x_min, x_max, y_min, y_max = support
     end
     
-    # Upper bounds are edge indices; touching an edge does not overlap a pixel.
-    i_min = max(1, searchsortedlast(pixel_edges_x, x_min; by=_primal))
-    i_max = min(length(pixel_edges_x) - 1, searchsortedfirst(pixel_edges_x, x_max; by=_primal) - 1)
-    j_min = max(1, searchsortedlast(pixel_edges_y, y_min; by=_primal))
-    j_max = min(length(pixel_edges_y) - 1, searchsortedfirst(pixel_edges_y, y_max; by=_primal) - 1)
-    if _primal(x_min) >= _primal(x_max) || _primal(y_min) >= _primal(y_max) ||
-            i_min > i_max || j_min > j_max
-        return 1:0, 1:0
-    end
+    i_range = _overlapped_pixels(pixel_edges_x, x_min, x_max)
+    j_range = _overlapped_pixels(pixel_edges_y, y_min, y_max)
+    return isempty(i_range) || isempty(j_range) ? (1:0, 1:0) : (i_range, j_range)
+end
 
-    return i_min:i_max, j_min:j_max
+# Pixels of one axis with a part between lo and hi.
+function _overlapped_pixels(edges, lo, hi)
+    n = length(edges) - 1
+    if _primal(first(edges)) > _primal(last(edges))    # edges that run downward
+        pixels = _overlapped_pixels(reverse(edges), lo, hi)
+        return (n + 1 - last(pixels)):(n + 1 - first(pixels))
+    end
+    # Upper bounds are edge indices; touching an edge does not overlap a pixel.
+    least = max(1, searchsortedlast(edges, lo; by=_primal))
+    most = min(n, searchsortedfirst(edges, hi; by=_primal) - 1)
+    return _primal(lo) >= _primal(hi) ? (1:0) : (least:most)
 end
 
 # Gauss-Legendre points and weights on [-1, 1], from the eigenvectors of the symmetric
@@ -147,7 +153,7 @@ _is_table(::SplinePSF) = true
 _given(::Nothing) = (;)
 _given(sampling::Integer) = (; sampling)
 _widest_pixel(edges) = maximum(
-    i -> Float64(_primal(_float_coordinate(edges[i + 1]) - _float_coordinate(edges[i]))),
+    i -> abs(Float64(_primal(_float_coordinate(edges[i + 1]) - _float_coordinate(edges[i])))),
     1:(length(edges) - 1); init = 0.0)
 
 """
@@ -327,7 +333,8 @@ function _pixel_integral(func, x₁, x₂, y₁, y₂, emitter_x, emitter_y, poi
     function term(i, j)
         x = x_mid + oftype(x_half, points[i]) * x_half
         y = y_mid + oftype(y_half, points[j]) * y_half
-        area = (oftype(x_half, weights[i]) * x_half) * (oftype(y_half, weights[j]) * y_half)
+        # Edges that run downward, as of a mirrored camera, have pixels of positive area too.
+        area = (oftype(x_half, weights[i]) * abs(x_half)) * (oftype(y_half, weights[j]) * abs(y_half))
         return func(x - emitter_x, y - emitter_y) .* area
     end
     total = term(1, 1)

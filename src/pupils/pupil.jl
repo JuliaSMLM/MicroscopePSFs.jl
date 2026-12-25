@@ -72,12 +72,19 @@ kpixelsize(p::PupilFunction) = 2kmax(p) / (size(p.field, 1) - 1)
 # Float32, which rounds by up to 6e-8 and leaves no trace in the type.
 _same_optics(a::Real, b::Real) = isapprox(a, b; rtol=1e-6)
 
-# Whether two pupils give the same image: the same field inside the aperture, up to a factor.
+# Whether two pupils give the same image: the same field inside the aperture, up to a factor. The
+# caller uses the first, and a phase in the factor shifts the fringes of two objectives.
 function _same_pupil(a::PupilFunction, b::PupilFunction)
     size(a.field) == size(b.field) || return false
     inside = [_pupil_sample(a, I[2], I[1])[4] for I in CartesianIndices(a.field)]
     u, v = a.field[inside], b.field[inside]
-    return !iszero(v) && isapprox(u, v .* (dot(v, u) / dot(v, v)); rtol=1e-3)
+    iszero(v) && return false
+    factor = dot(v, u) / dot(v, v)
+    same = isapprox(u, v .* factor; rtol=1e-3)
+    same && abs(angle(factor)) > 1e-3 && @warn "The pupil and the other description given for it " *
+        "differ by a constant phase of $(round(angle(factor); sigdigits=3)) rad, and that of the " *
+        "pupil is used. It changes no image of one objective, but shifts the fringes of a FourPiPSF" maxlog = 1
+    return same
 end
 
 # The pupil sum resolves a defocus while its phase turns by less than a quarter cycle from

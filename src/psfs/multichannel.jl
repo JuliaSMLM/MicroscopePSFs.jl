@@ -68,6 +68,7 @@ _in_plane(f::F, p::PlanePSF, x, y, z, focus) where {F} =
 # What pixel integration asks of a PSF, read through the wrappers.
 _lateral_scale(p::PlanePSF) = _lateral_scale(p.psf)
 _is_table(p::PlanePSF) = _is_table(p.psf)
+_table_step(p::PlanePSF) = _table_step(p.psf)
 _has_exact_pixels(p::PlanePSF, z::Real) = _has_exact_pixels(p.psf, z + p.dz)
 _exact_pixels!(result, p::PlanePSF, edges_x, edges_y, x₀, y₀, z::Real) =
     _exact_pixels!(result, p.psf, edges_x, edges_y, x₀, y₀, z + p.dz)
@@ -259,6 +260,14 @@ end
 _n_components(p::FourPiPSF) = _n_components(p.top)
 _lateral_scale(p::FourPiPSF) = min(_lateral_scale(p.top), _lateral_scale(p.bottom))
 _psf_dipole(p::FourPiPSF) = _psf_dipole(p.top)
+# On the axis the two waves run through the sample against each other.
+_fringe_period(p::FourPiPSF) = Float64(_arm_wavelength(p.top)) /
+    (2 * max(_sample_index(p.top), _sample_index(p.bottom)))
+_fringe_period(p::Union{PlanePSF,AnalyzerPSF}) = _fringe_period(p.psf)
+_sample_index(::AbstractPSF) = 1.52    # an arm of a type that does not say
+_sample_index(p::ScalarPSF) = Float64(p.n)
+_sample_index(p::VectorPSF) = Float64(p.n_medium)
+_sample_index(p::Union{PlanePSF,AnalyzerPSF}) = _sample_index(p.psf)
 function dipole_fields(p::FourPiPSF, x::Real, y::Real, z::Real)
     # An integer z becomes floating point first: negating an unsigned z would wrap.
     z = _float_coordinate(z)

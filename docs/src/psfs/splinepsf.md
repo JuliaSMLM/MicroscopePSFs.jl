@@ -60,7 +60,7 @@ SplinePSF(psf::AbstractPSF;
           lateral_range::Float64=2.0,
           axial_range::Float64=1.0,
           lateral_step::Float64=0.05,
-          axial_step::Float64=0.1,
+          axial_step::Union{Nothing,Float64}=nothing,
           order::Integer=3)
 ```
 
@@ -76,7 +76,9 @@ SplinePSF(psf::AbstractPSF;
   table accurate just above the coverslip. The light past the critical angle falls with depth, fastest for a
   high NA over a low `n_medium`; a warning names the axial step it needs
 - `lateral_step`: Step size in microns for lateral sampling
-- `axial_step`: Step size in microns for axial sampling
+- `axial_step`: Step size in microns for axial sampling: 0.1 by default, and λ/(16n) for a `FourPiPSF`
+  in a sample of index n, whose fringes repeat every λ/(2n). A table of a `FourPiPSF` with a step above λ/(8n) warns.
+  A table made from another table takes the step of that table where it is finer than 0.1
 
 ## Key Features
 
@@ -129,8 +131,8 @@ the light held, for NA 1.4, wavelength 0.6 μm and index 1.518:
 
 | Half-width of the square | z = 0 | z = 0.5 μm | z = 1 μm |
 |:------|:---|:---|:---|
-| 1 μm | 96% | 92% | 71% |
-| 2 μm (default) | 98% | 98% | 95% |
+| 1 μm | 96% | 92% | 70% |
+| 2 μm (default) | 98% | 97% | 94% |
 | 4 μm | 99% | 99% | 99% |
 
 Nonfinite evaluation coordinates return NaN in both 2D and 3D. Finite

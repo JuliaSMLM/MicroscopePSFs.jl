@@ -82,7 +82,7 @@ pixels = integrate_pixels(psf, camera, emitter)
 
 # Optional parameters for integration
 pixels = integrate_pixels(psf, camera, emitter;
-                        support=0.5,    # Limit to 0.5μm radius
+                        support=0.5,    # Limit to 0.5μm in x and in y
                         sampling=4,     # 4×4 points per pixel
                         threaded=true)  # Use multithreading
 ```
@@ -132,9 +132,9 @@ function compare_psf_profiles()
     airy = AiryPSF(na, wavelength)
     scalar = ScalarPSF(na, wavelength, n)
     
-    # Dipole for vector PSF (z-oriented)
-    dipole_z = DipoleVector(1.0, 0.0, 0.0)
-    vector = VectorPSF(na, wavelength, dipole_z, n_medium=n)
+    # Dipole for vector PSF (x-oriented)
+    dipole_x = DipoleVector(1.0, 0.0, 0.0)
+    vector = VectorPSF(na, wavelength, dipole_x, n_medium=n)
     
     # Define positions for profile
     x = range(-1, 1, length=200)  # μm
@@ -182,7 +182,7 @@ function compare_psf_profiles()
                  xlabel="x (μm)", 
                  ylabel=i==1 ? "y (μm)" : "")
         
-        hm = heatmap!(ax, x_grid, y_grid, img, colormap=:viridis)
+        hm = heatmap!(ax, x_grid, y_grid, img', colormap=:viridis)
     end
     
     return fig
