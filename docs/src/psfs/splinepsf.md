@@ -60,7 +60,7 @@ SplinePSF(psf::AbstractPSF;
           lateral_range::Float64=2.0,
           axial_range::Float64=1.0,
           lateral_step::Float64=0.05,
-          axial_step::Float64=0.1,
+          axial_step::Union{Nothing,Float64}=nothing,
           order::Integer=3)
 ```
 
@@ -71,12 +71,16 @@ SplinePSF(psf::AbstractPSF;
 - `order`: Interpolation order (default: 3 for cubic B-splines)
 - `lateral_range`: Half-width of lateral (xy) sampling range in microns
 - `axial_range`: Half-width of axial (z) sampling range in microns. A `VectorPSF` whose NA exceeds
-  `n_medium` has no image below the coverslip: emitters there are outside its table, and dark. When you
-  give the z range yourself, start it at least two steps below 0: two samples there are kept, and make the
-  table accurate just above the coverslip. The light past the critical angle falls with depth, fastest for a
-  high NA over a low `n_medium`; a warning names the axial step it needs
+  `n_medium` has no image more than λ/30 below the coverslip: emitters there are outside its table, and
+  dark. When you give the z range yourself, start it at 0 or below: the table holds the two or three samples
+  just below the coverslip that make it accurate there, or more where λ/30 takes more steps, and none
+  deeper. The light past the critical angle falls with depth, fastest for a high NA over a low `n_medium`; a
+  warning names the axial step it needs
 - `lateral_step`: Step size in microns for lateral sampling
-- `axial_step`: Step size in microns for axial sampling
+- `axial_step`: Step size in microns for axial sampling: 0.1 by default, and λ/(16n) for a `FourPiPSF`
+  in a sample of index n, whose fringes repeat every λ/(2n). A table of a `FourPiPSF` with a step above λ/(8n) warns.
+  A table made from another table takes the step of that table where it is finer than 0.1, and keeps the
+  planes within the depths of that table
 
 ## Key Features
 
@@ -129,8 +133,8 @@ the light held, for NA 1.4, wavelength 0.6 μm and index 1.518:
 
 | Half-width of the square | z = 0 | z = 0.5 μm | z = 1 μm |
 |:------|:---|:---|:---|
-| 1 μm | 96% | 92% | 71% |
-| 2 μm (default) | 98% | 98% | 95% |
+| 1 μm | 96% | 92% | 70% |
+| 2 μm (default) | 98% | 97% | 94% |
 | 4 μm | 99% | 99% | 99% |
 
 Nonfinite evaluation coordinates return NaN in both 2D and 3D. Finite
@@ -149,7 +153,7 @@ coordinates outside the sampled range return zero.
   The boundaries belong to the table: derivatives there are those from inside.
   Rendering an emitter with finite z outside a 3D spline's sampled z range warns
   once, names the range, and returns a zero image. This applies to cameras,
-  explicit edges, and emitter batches.
+  explicit edges, emitter batches, and a `PlanePSF` of the table.
 
 ## Working with Experimental PSFs
 

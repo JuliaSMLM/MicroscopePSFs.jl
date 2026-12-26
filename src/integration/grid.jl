@@ -35,7 +35,7 @@ function _rule_points(edges, center, (points, weights))
     half = [(edges[i + 1] - edges[i]) / 2 for i in pixels]
     at = [(edges[i] + edges[i + 1]) / 2 + oftype(half[i], p) * half[i] - center
         for p in points, i in pixels]
-    return at, [oftype(half[i], w) * half[i] for w in weights, i in pixels]
+    return at, [oftype(half[i], w) * abs(half[i]) for w in weights, i in pixels]    # edges may run downward
 end
 
 # From the first to the last pixel with a point inside the limits.

@@ -257,7 +257,7 @@ end
                 pupil_at(psf, z) : [pupil_at(psf, z)])
             @test light(0.0) ≈ 1
             @test light(0.5) < light(0.2) < 1
-            @test_throws r"below 0.0 μm.*z_stage" psf(0.0, 0.0, -0.1)
+            @test_throws r"below the coverslip, z = 0.*z_stage" psf(0.0, 0.0, -0.1)
             @test_throws ArgumentError pupil_at(psf, -0.1)
             @test_throws ArgumentError dipole_fields(psf, 0.0, 0.0, -0.1)
             for threaded in (false, true)
@@ -265,12 +265,13 @@ end
                     psf, camera, Emitter3D(0.2, 0.2, -0.1, 1.0); threaded
                 )
             end
+            # The focus of a detection plane is not a depth.
             plane = PlanePSF(psf; dz = -0.4)
-            @test_throws ArgumentError plane(0.0, 0.0, 0.1)
-            @test_throws r"below 0.4 μm" integrate_pixels(
-                plane, camera, Emitter3D(0.2, 0.2, 0.1, 1.0)
+            @test isfinite(plane(0.0, 0.0, 0.1))
+            @test_throws ArgumentError plane(0.0, 0.0, -0.1)
+            @test_throws r"below the coverslip" integrate_pixels(
+                plane, camera, Emitter3D(0.2, 0.2, -0.1, 1.0)
             )
-            @test plane(0.0, 0.0, 0.4) == psf(0.0, 0.0, 0.0)
             @test isfinite(psf(0.0, 0.0, 0.1 + 0.2 - 0.3 - 1.0e-16))
         end
         # With the sample index at or above the NA no wave is past the critical angle.
@@ -289,7 +290,7 @@ end
                 (psf, 0.0, SplinePSF(psf; lateral_range = 1.0)),
                 (psf, 0.0, SplinePSF(psf; lateral_range = 1.0, axial_range = 0.4)),
                 (psf, 0.0, SplinePSF(psf, across, across, -0.35:0.1:0.45)),
-                (plane(-0.2), 0.2, SplinePSF(plane(-0.2), across, across, -0.2:0.1:0.6)),
+                (plane(-0.2), 0.0, SplinePSF(plane(-0.2), across, across, -0.2:0.1:0.6)),
             )
             shown = -0.5:0.1:0.5
             for z in coverslip .+ (0.0, 0.05, 0.15)
@@ -312,7 +313,7 @@ end
         far = -4.5:0.15:4.5
         @test_logs SplinePSF(VectorPSF(1.49, 0.6; grid_size = 32), far, far, -0.4:0.1:0.4)
         @test_throws r"below 0.0 μm, the coverslip" SplinePSF(psf, across, across, -0.4:0.1:-0.1)
-        @test_throws r"below 0.2 μm" SplinePSF(plane(-0.2), across, across)
+        @test SplinePSF(plane(-0.2), across, across)(0.1, 0.2) ≈ plane(-0.2)(0.1, 0.2, 0.0)
         # A table made from a table is as accurate, and dark in the same places.
         lens = VectorPSF(1.4, 0.6, DipoleVector(0.0, 0.0, 1.0); grid_size = 32)
         first_table = SplinePSF(lens; lateral_range = 1.0)

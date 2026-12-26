@@ -1,6 +1,6 @@
 # Multi-channel PSFs
 
-`PlanePSF` shifts an emitter's axial coordinate, `AnalyzerPSF` selects a vector
+`PlanePSF` shifts the focus along the axis, `AnalyzerPSF` selects a vector
 field component, and `FourPiPSF` interferes two opposed objectives. Each is a
 complete 3D `AbstractPSF` that can be evaluated, integrated, tabulated as a
 `SplinePSF`, and saved. `MultiChannelPSF` holds complete channel PSFs and their
@@ -48,7 +48,7 @@ images = [mc.transmission[i] * integrate_pixels(mc.channels[i], camera,
     Emitter3D(channel_position(mc, i, 1.0, 1.0, 0.1)..., N)) for i in 1:2]
 ```
 
-`PlanePSF(p; dz)` evaluates every method at `z + dz`. This is emitter-side
+`PlanePSF(p; dz)` evaluates every method at `z + dz`, except as the next section says. This is emitter-side
 high-NA defocus. It is not the same phase as translating a camera in low-NA
 image space; a learned pupil absorbs that difference. Use either a plane
 wrapper or a container `z_offset` for a given shift to avoid adding it twice.
@@ -56,6 +56,35 @@ Learned containers carry axial offsets in `z_offset`; `PlanePSF` is for building
 model channels. A learned channel's offset is never applied twice.
 A plane can wrap a 3D intensity spline, but splines cannot supply coherent
 fields to an analyzer or an interferometer.
+
+### An NA above the sample's index
+
+Both planes image one emitter at one depth, so they hold the same light but for
+the splitter. For a `VectorPSF` whose NA exceeds `n_medium`, the depth z above
+the coverslip sets how much light past the critical angle is collected, so
+focus and depth are two things. There `PlanePSF(p; dz)` turns the phase of the
+waves that travel in the sample by `dz`, and leaves the waves past the critical
+angle as they are at depth z. Depths more than λ/30 below the coverslip are
+refused whatever the `dz`. A `VectorPSF` with another `z_stage` also keeps the light; it focuses
+by a phase in the immersion medium instead.
+
+A container's `z_offset`, and a `PlanePSF` of a spline table, move the emitter in
+depth as well, which gives the second plane the light of another depth. Put
+the focus into the channel, or into the PSF before its table is made:
+
+```julia
+using MicroscopePSFs
+
+p = VectorPSF(1.4, 0.68; n_medium=1.33, z_stage=0.3, grid_size=64)
+model = MultiChannelPSF(; channels=[p, PlanePSF(p; dz=0.4)])
+
+xy, z = -4.0:0.05:4.0, -0.2:0.1:0.5
+tables = MultiChannelPSF(; channels=[SplinePSF(q, xy, xy, z) for q in model.channels])
+```
+
+A `z_offset` on such a `VectorPSF`, and a shift of either kind on a table made from
+one, warn. A table built from an array of samples does not know its optics, and
+does not warn.
 
 ## H/V polarization
 

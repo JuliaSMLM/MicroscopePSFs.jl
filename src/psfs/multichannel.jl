@@ -23,6 +23,13 @@ A 3D PSF whose intensity, amplitude, and dipole fields evaluate `psf` at
 `z + dz`. This is emitter-side high-NA defocus, which is not the same phase
 as moving a camera in low-NA image space. A learned pupil absorbs the difference.
 
+For a `VectorPSF` whose NA exceeds `n_medium`, z is also the depth above the coverslip, which
+sets how much light past the critical angle is collected. There `dz` turns the phase of the
+waves that travel in the sample and leaves the others at the depth `z`, so that every plane
+holds the light of the one emitter it images. A table has one axis for both and is evaluated at
+`z + dz`. A plane of a table made from such a `VectorPSF` warns; make the table from the plane
+instead, `SplinePSF(PlanePSF(psf; dz), ...)`.
+
 # Examples
 ```julia
 plane = PlanePSF(ScalarPSF(1.2, 0.68, 1.33); dz=0.2)
@@ -36,30 +43,47 @@ struct PlanePSF{T, P <: AbstractPSF} <: Abstract3DPSF{T}
         T = _psf_float(psf)
         isfinite(dz) && isfinite(T(dz)) || throw(ArgumentError(
             "dz must be finite; supply a finite focus shift"))
+        !iszero(dz) && _is_table(psf) && isfinite(_coverslip(psf)) && @warn "This table was " *
+            "made from a VectorPSF whose NA exceeds n_medium. A shift by dz=$dz μm gives it the " *
+            "light of another emitter depth, not only another focus. Make the table from the " *
+            "plane instead, SplinePSF(PlanePSF(psf; dz), ...)"
         return new{T,P}(psf, T(dz))
     end
 end
 # An integer z becomes floating point before the offset, so it cannot narrow or wrap.
-(p::PlanePSF)(x::Real, y::Real, z::Real) = p.psf(x, y, _float_coordinate(z) + p.dz)
-amplitude(p::PlanePSF, x::Real, y::Real, z::Real) =
-    amplitude(p.psf, x, y, _float_coordinate(z) + p.dz)
+(p::PlanePSF)(x::Real, y::Real, z::Real) = _seen_in_plane(_intensity, p, x, y, z)
+amplitude(p::PlanePSF, x::Real, y::Real, z::Real) = _seen_in_plane(amplitude, p, x, y, z)
 dipole_fields(p::PlanePSF, x::Real, y::Real, z::Real) =
-    dipole_fields(p.psf, x, y, _float_coordinate(z) + p.dz)
+    _seen_in_plane(dipole_fields, p, x, y, z)
+_seen_in_plane(f::F, p::PlanePSF, x, y, z) where {F} =
+    (z = _float_coordinate(z); _in_plane(f, p, x, y, z, z))
+
+# `f(psf, x, y, z)` for an emitter at depth z, seen in a detection plane where its waves have the
+# phase of the depth `focus`. The two differ for a VectorPSF, which has waves whose light depends on
+# the depth, and for an analyzer behind one. Any other PSF has one axis, evaluated at `focus`.
+_in_plane(f::F, psf::AbstractPSF, x, y, z, focus) where {F} = f(psf, x, y, focus)
+_in_plane(f::F, p::PlanePSF, x, y, z, focus) where {F} =
+    _in_plane(f, p.psf, x, y, z, focus + p.dz)
 
 # What pixel integration asks of a PSF, read through the wrappers.
 _lateral_scale(p::PlanePSF) = _lateral_scale(p.psf)
 _is_table(p::PlanePSF) = _is_table(p.psf)
+_table_step(p::PlanePSF) = _table_step(p.psf)
 _has_exact_pixels(p::PlanePSF, z::Real) = _has_exact_pixels(p.psf, z + p.dz)
 _exact_pixels!(result, p::PlanePSF, edges_x, edges_y, x₀, y₀, z::Real) =
     _exact_pixels!(result, p.psf, edges_x, edges_y, x₀, y₀, z + p.dz)
-_lowest_depth(p::PlanePSF) = _lowest_depth(p.psf) - p.dz
+_lowest_depth(p::PlanePSF) = _lowest_depth(p.psf)
+_check_table_depth(p::PlanePSF, emitter::AbstractEmitter, dz=0) =    # a plane needs a z
+    has_z_coordinate(emitter) ? _check_table_depth(p.psf, emitter, dz + p.dz) : nothing
 _coverslip_decay(p::PlanePSF) = _coverslip_decay(p.psf)
 function _table_source(p::PlanePSF)
-    source, lowest, bottom = _table_source(p.psf)
-    return PlanePSF(source; dz = p.dz), lowest - p.dz, bottom - p.dz
+    _is_table(p) || return p, Float64(_lowest_depth(p)), -Inf, Inf
+    source, depths... = _table_source(p.psf)
+    return PlanePSF(source; dz = p.dz), (depths .- p.dz)...
 end
+_coverslip(p::PlanePSF) = _coverslip(p.psf) - (_is_table(p) ? p.dz : zero(p.dz))
 _psf_dipole(p::PlanePSF) = _psf_dipole(p.psf)
-_plane_light(p::PlanePSF, z) = _plane_light(p.psf, z + p.dz)
+_plane_light(p::PlanePSF, z) = _plane_light(p.psf, z)
 
 _n_components(::AbstractPSF) = 0
 _n_components(::ScalarPSF) = 1
@@ -106,8 +130,10 @@ _coverslip_decay(p::AnalyzerPSF) = _coverslip_decay(p.psf)
 _psf_dipole(p::AnalyzerPSF) = _psf_dipole(p.psf)
 (p::AnalyzerPSF)(x::Real, y::Real, z::Real) =
     sum(abs2(E[p.component]) for E in dipole_fields(p.psf, x, y, z))
-function dipole_fields(p::AnalyzerPSF, x::Real, y::Real, z::Real)
-    fields = map(copy, dipole_fields(p.psf, x, y, z))
+dipole_fields(p::AnalyzerPSF, x::Real, y::Real, z::Real) =
+    _in_plane(dipole_fields, p, x, y, z, z)
+function _in_plane(::typeof(dipole_fields), p::AnalyzerPSF, x, y, z, focus)
+    fields = map(copy, _in_plane(dipole_fields, p.psf, x, y, z, focus))
     for E in fields
         E[3 - p.component] = zero(eltype(E))
     end
@@ -128,6 +154,10 @@ function _single_dipole_amplitude(fields, ::Val{2})
 end
 amplitude(p::AnalyzerPSF, x::Real, y::Real, z::Real) =
     _single_dipole_amplitude(dipole_fields(p, x, y, z), Val(_n_components(p)))
+_in_plane(::typeof(amplitude), p::Union{VectorPSF,AnalyzerPSF}, x, y, z, focus) =
+    _single_dipole_amplitude(_in_plane(dipole_fields, p, x, y, z, focus), Val(2))
+_in_plane(::typeof(_intensity), p::Union{VectorPSF,AnalyzerPSF}, x, y, z, focus) =
+    sum(sum(abs2, E) for E in _in_plane(dipole_fields, p, x, y, z, focus))
 
 _mirror_signs(::ScalarPSF) = (1,)
 function _mirror_signs(p::VectorPSF)
@@ -232,14 +262,25 @@ end
 _n_components(p::FourPiPSF) = _n_components(p.top)
 _lateral_scale(p::FourPiPSF) = min(_lateral_scale(p.top), _lateral_scale(p.bottom))
 _psf_dipole(p::FourPiPSF) = _psf_dipole(p.top)
+# On the axis the two waves run through the sample against each other.
+_fringe_period(p::FourPiPSF) = Float64(_arm_wavelength(p.top)) /
+    (2 * max(_sample_index(p.top), _sample_index(p.bottom)))
+_fringe_period(p::Union{PlanePSF,AnalyzerPSF}) = _fringe_period(p.psf)
+_sample_index(::AbstractPSF) = 1.52    # an arm of a type that does not say
+_sample_index(p::ScalarPSF) = Float64(p.n)
+_sample_index(p::VectorPSF) = Float64(p.n_medium)
+_sample_index(p::Union{PlanePSF,AnalyzerPSF}) = _sample_index(p.psf)
 function dipole_fields(p::FourPiPSF, x::Real, y::Real, z::Real)
     # An integer z becomes floating point first: negating an unsigned z would wrap.
     z = _float_coordinate(z)
     Et = dipole_fields(p.top, x, y, z)
     Eb = dipole_fields(p.bottom, x, y, -z)
-    s = _mirror_signs(p.bottom)
-    return [(a .+ cis(p.phase) .* sign .* b) ./ sqrt(2) for (a, b, sign) in zip(Et, Eb, s)]
+    return _interfere(p, Et, Eb)
 end
+# The root has the type of the PSF, so that one in single precision stays in it.
+_interfere(p::FourPiPSF, Et, Eb) =
+    [(a .+ cis(p.phase) .* sign .* b) ./ sqrt(oftype(p.phase, 2)) for (a, b, sign) in
+        zip(Et, Eb, _mirror_signs(p.bottom))]
 (p::FourPiPSF)(x::Real, y::Real, z::Real) =
     sum(sum(abs2, E) for E in dipole_fields(p, x, y, z))
 amplitude(p::FourPiPSF, x::Real, y::Real, z::Real) =
@@ -254,12 +295,15 @@ _lateral_limits(p::FourPiPSF) = map(_lateral_limits(p.top), _lateral_limits(p.bo
     min(a[1], b[1]), max(a[2], b[2])
 end
 
-_separable_grid(f, p::PlanePSF, xs, ys, z::Real) =
-    _separable_grid(f, p.psf, xs, ys, _float_coordinate(z) + p.dz)
+_separable_grid(f, p::PlanePSF, xs, ys, z::Real) = _is_table(p) ?
+    _separable_grid(f, p.psf, xs, ys, _float_coordinate(z) + p.dz) :
+    _from_field_grids(f, p, _dipole_field_grids(p, xs, ys, z))
 _dipole_field_grids(p::PlanePSF, xs, ys, z::Real) =
-    _dipole_field_grids(p.psf, xs, ys, _float_coordinate(z) + p.dz)
-function _dipole_field_grids(p::AnalyzerPSF, xs, ys, z::Real)
-    fields = _dipole_field_grids(p.psf, xs, ys, z)
+    _seen_in_plane(_dipole_field_grids, p, xs, ys, z)
+_dipole_field_grids(p::AnalyzerPSF, xs, ys, z::Real) =
+    _in_plane(_dipole_field_grids, p, xs, ys, z, z)
+function _in_plane(::typeof(_dipole_field_grids), p::AnalyzerPSF, xs, ys, z, focus)
+    fields = _in_plane(_dipole_field_grids, p.psf, xs, ys, z, focus)
     for E in fields
         E[:, :, 3 - p.component] .= 0
     end
@@ -269,15 +313,16 @@ function _dipole_field_grids(p::FourPiPSF, xs, ys, z::Real)
     z = _float_coordinate(z)
     Et = _dipole_field_grids(p.top, xs, ys, z)
     Eb = _dipole_field_grids(p.bottom, xs, ys, -z)
-    s = _mirror_signs(p.bottom)
-    return [(a .+ cis(p.phase) .* sign .* b) ./ sqrt(2) for (a, b, sign) in zip(Et, Eb, s)]
+    return _interfere(p, Et, Eb)
 end
 
 const _FieldPSF = Union{ScalarPSF,VectorPSF,AnalyzerPSF,FourPiPSF}
-_separable_grid(::typeof(_intensity), p::_FieldPSF, xs, ys, z::Real) =
-    sum(E -> dropdims(sum(abs2, E; dims=3); dims=3), _dipole_field_grids(p, xs, ys, z))
-function _separable_grid(::typeof(amplitude), p::_FieldPSF, xs, ys, z::Real)
-    E = _single_dipole_field(_dipole_field_grids(p, xs, ys, z))
+_separable_grid(f, p::_FieldPSF, xs, ys, z::Real) =
+    _from_field_grids(f, p, _dipole_field_grids(p, xs, ys, z))
+_from_field_grids(::typeof(_intensity), p, fields) =
+    sum(E -> dropdims(sum(abs2, E; dims=3); dims=3), fields)
+function _from_field_grids(::typeof(amplitude), p, fields)
+    E = _single_dipole_field(fields)
     return _n_components(p) == 1 ? dropdims(E; dims=3) : E
 end
 
@@ -375,7 +420,8 @@ handle its channels explicitly.
   sum must not exceed one beyond summation rounding. Defaults to equal splitting.
   A 4Pi port uses its fringe-average share: 0.5 for each of two complementary ports.
 - `z_offset`: Per-channel emitter z shifts in microns, with the `PlanePSF.dz`
-  sign convention. Defaults to zero.
+  sign convention. Defaults to zero. It moves the emitter, depth included, and warns for a
+  `VectorPSF` whose NA exceeds `n_medium`, or a table made from one: see `PlanePSF`.
 - `reference`: Reference channel index (default 1), whose registration and z
   shift must be identity and zero within `sqrt(eps(T))`.
 
@@ -471,6 +517,12 @@ struct MultiChannelPSF{T <: AbstractFloat, P <: AbstractPSF}
             throw(ArgumentError(
                 "The reference channel must have identity registration and zero " *
                 "z_offset; express all transforms relative to it"))
+        for i in 1:N
+            abs(dz[i]) > τ && isfinite(_coverslip(ch[i])) && @warn "In channel $i, " *
+                "z_offset=$(dz[i]) μm moves the emitter to another depth above the coverslip, not only " *
+                "out of focus, and the light past the critical angle is wrong. Leave its z_offset " *
+                "at 0 and use PlanePSF(psf; dz), or a table made from it, as the channel"
+        end
         P = reduce(typejoin, typeof.(ch))
         return new{T,P}(Vector{P}(ch), reg, tr, dz, Int(reference))
     end

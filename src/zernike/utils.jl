@@ -9,7 +9,11 @@ Uses Noll indexing throughout.
 """
     rms(coeffs::ZernikeCoefficients) -> Tuple{Float64,Float64}
 
-Calculate RMS values for magnitude and phase coefficients (excluding piston).
+Calculate RMS values for magnitude and phase coefficients (excluding piston): the root of the mean
+of their squares over all terms, which falls as terms of zero are added.
+
+The RMS of the wavefront in radians is another number, the root of the sum of the squares,
+`sqrt(sum(abs2, coeffs.phase[2:end]))`, because each polynomial has an RMS of 1 over the pupil.
 """
 function rms(coeffs::ZernikeCoefficients)
     # Get indices excluding piston (index 1)
@@ -39,6 +43,7 @@ function significant_terms(coeffs::ZernikeCoefficients, threshold::Real=0.01)
         end
     end
 
-    return sort(terms, by=x -> max(abs(x[2]) / mag_rms, abs(x[3]) / phase_rms),
+    share(a, rms) = iszero(a) ? 0.0 : abs(a) / rms
+    return sort(terms, by=x -> max(share(x[2], mag_rms), share(x[3], phase_rms)),
         rev=true)
 end

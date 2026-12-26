@@ -26,7 +26,7 @@ Returns the pixel size in physical units (typically microns).
 """
 function get_pixel_size(camera::AbstractCamera)
     x, y = camera.pixel_edges_x, camera.pixel_edges_y
-    dx, dy = _width(x[1], x[2]), _width(y[1], y[2])
+    dx, dy = abs(_width(x[1], x[2])), abs(_width(y[1], y[2]))
     rounding = _edge_rounding(map(_primal, (x[1], x[2], y[1], y[2]))) + _uneven(x, dx) + _uneven(y, dy)
     @assert abs(dx - dy) <= 1e-6 * abs(dx) + rounding "Non-square pixels not currently supported"
     return dx
@@ -35,7 +35,7 @@ end
 # the rounding of where it was, and edges near the origin do not show it.
 function _uneven(edges, width)
     least, most = extrema(i -> _primal(_width(edges[i], edges[i + 1])), 1:(length(edges) - 1))
-    return most - least <= 1e-3 * abs(_primal(width)) ? Float64(most - least) : 0.0
+    return most - least <= 1e-3 * _primal(width) ? Float64(most - least) : 0.0
 end
 _width(a, b) = b - a
 _width(a::Integer, b::Integer) = Int(b) - Int(a)    # a narrow integer would wrap
@@ -56,14 +56,17 @@ Returns a tuple of (xcenters, ycenters) where each array contains
 the center coordinates of pixels in physical units.
 """
 function get_pixel_centers(camera::AbstractCamera)
-    xedges = camera.pixel_edges_x
-    yedges = camera.pixel_edges_y
+    xedges = _without_wrap(camera.pixel_edges_x)
+    yedges = _without_wrap(camera.pixel_edges_y)
     
     xcenters = (xedges[1:end-1] .+ xedges[2:end]) ./ 2
     ycenters = (yedges[1:end-1] .+ yedges[2:end]) ./ 2
     
     return xcenters, ycenters
 end
+
+_without_wrap(edges) = edges
+_without_wrap(edges::AbstractVector{<:Integer}) = float.(edges)    # the sum of two could wrap
 
 # This one might stay internal as it's mainly for debugging
 """

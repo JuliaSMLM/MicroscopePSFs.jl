@@ -31,6 +31,7 @@ function _save_psf_impl(file::_H5Parent, psf::SplinePSF)
     if is_3d
         _io_save_range(params, "z_range", psf.z_range)
         psf.z_min > first(psf.z_range) && (params["z_min"] = psf.z_min)
+        isfinite(psf.coverslip) && (params["coverslip"] = psf.coverslip)
     end
     
     # Save the original grid data
@@ -65,8 +66,11 @@ function _load_psf_impl(file::_H5Parent, ::Type{SplinePSF})
         # Load z_range for 3D PSF
         z_range = _io_load_range(params, "z_range")
         
-        haskey(params, "z_min") && return _table_3d(
-            grid, x_range, y_range, z_range, interp_order, read(params["z_min"]))
+        z_min = haskey(params, "z_min") ? read(params["z_min"]) : -Inf
+        # Without the coverslip in the file, a table that starts below it still tells.
+        coverslip = haskey(params, "coverslip") ? read(params["coverslip"]) : z_min
+        isfinite(coverslip) && return _table_3d(
+            grid, x_range, y_range, z_range, interp_order, z_min, coverslip)
         # Create 3D SplinePSF using the standard constructor
         return SplinePSF(grid, x_range, y_range, z_range; order=interp_order)
     else

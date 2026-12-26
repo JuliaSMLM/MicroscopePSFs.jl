@@ -178,6 +178,8 @@ A point spread function (PSF) represented as a B-spline interpolation.
 - `original_grid`: Original grid data used to create the interpolation
 - `interp_order`: Interpolation order used (0=constant, 1=linear, 3=cubic)
 - `least`: Smallest value the table gives: 0, or `-Inf` for a grid that holds negative samples
+- `coverslip`: z of the coverslip for a table made from a `VectorPSF` whose NA exceeds `n_medium`,
+  whose light depends on the depth above it; `-Inf` for any other table
 
 # Notes
 - Coordinates and ranges are in physical units (typically microns)
@@ -199,11 +201,13 @@ struct SplinePSF{T<:AbstractFloat, IT<:AbstractInterpolation} <: AbstractPSF
     original_grid::Array{T}
     interp_order::Int
     least::T
+    coverslip::T
 end
 
-# The last field follows from the grid.
+# The last fields may be left out: `least` follows from the grid.
+_least(grid) = float(eltype(grid))(any(<(0), grid) ? -Inf : 0)
 (::Type{S})(spline, x_range, y_range, z_range, x_min, x_max, y_min, y_max, z_min, z_max,
-        original_grid, interp_order) where {S<:SplinePSF} =
+        original_grid, interp_order, least=_least(original_grid)) where {S<:SplinePSF} =
     S(spline, x_range, y_range, z_range, x_min, x_max, y_min, y_max, z_min, z_max,
-        original_grid, interp_order, float(eltype(original_grid))(any(<(0), original_grid) ? -Inf : 0))
+        original_grid, interp_order, least, float(eltype(original_grid))(-Inf))
 

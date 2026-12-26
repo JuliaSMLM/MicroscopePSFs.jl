@@ -62,6 +62,8 @@ using HDF5
     # FourPiPSF, it no longer infers the field type of a FourPiPSF, which they check.
     include("psf_grid_tests.jl")
     include("edge_derivative_tests.jl")
+    include("plane_focus_tests.jl")
+    include("table_and_edge_tests.jl")
 
     @testset "Release regressions" begin
         include("release_regression_tests.jl")

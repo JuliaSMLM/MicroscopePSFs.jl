@@ -55,12 +55,17 @@ end
 
 _step_area(x_range, y_range) = abs(Float64(step(x_range)) * Float64(step(y_range)))
 
+# The light on the square of a plane [y, x], as interpolation holds it: a sample on the rim stands
+# for half a cell, one in a corner for a quarter.
+_square_light(plane) = dot(_rim_halved(size(plane, 1)), plane, _rim_halved(size(plane, 2)))
+_rim_halved(n) = [1 < i < n ? 1.0 : 0.5 for i in 1:n]
+
 # A table drops the light outside its square. The tail of any aperture's PSF leaves about 2
 # percent outside ±2 μm at NA 1.4; a tenth or more means the square cuts the spot itself.
 function _warn_dropped_light(psf, stack, x_range, y_range, z_range)
     held = map(enumerate(z_range)) do (i, z)
         total = _plane_light(psf, z)
-        isnothing(total) ? 1.0 : sum(view(stack, :, :, i)) * _step_area(x_range, y_range) / total
+        isnothing(total) ? 1.0 : _square_light(view(stack, :, :, i)) * _step_area(x_range, y_range) / total
     end
     least, i = findmin(held)
     least < 0.9 && @warn "This spline table holds $(round(100least; digits=1)) percent of the " *
@@ -119,7 +124,7 @@ function SplinePSF(psf_stack::AbstractArray{<:Real,3},
 end
 
 # Emitters below `lowest` are outside the table; samples there only hold the spline steady.
-function _table_3d(psf_stack, x_range, y_range, z_range, order, lowest=-Inf)
+function _table_3d(psf_stack, x_range, y_range, z_range, order, lowest=-Inf, coverslip=-Inf)
     # Convert ranges to StepRangeLen{Float64} for consistent type
     x_range_f64 = convert(StepRangeLen{Float64}, x_range)
     y_range_f64 = convert(StepRangeLen{Float64}, y_range)
@@ -148,33 +153,75 @@ function _table_3d(psf_stack, x_range, y_range, z_range, order, lowest=-Inf)
         Float64(first(x_range_f64)), Float64(last(x_range_f64)),
         Float64(first(y_range_f64)), Float64(last(y_range_f64)),
         max(Float64(first(z_range_f64)), lowest), Float64(last(z_range_f64)),
-        grid_copy, order)
+        grid_copy, order, _least(grid_copy), coverslip)
 end
 
-# The first plane to sample when plane i is the first that is imaged. A cubic spline is off by 1 to 2
-# percent of the peak within 1.5 steps of its first plane, so the table starts two planes below the
-# coverslip. The light past the critical angle grows there, by exp(decay) per step, and more than
-# exp(2) would pull the spline off above the coverslip too: such a table starts at the coverslip.
-function _first_plane(psf, z_range, i, lowest)
+# The first plane to sample when plane i is the first at or above the coverslip, `glass`. A cubic
+# spline is off by 1 to 2 percent of the peak within 1.5 steps of its first plane, so the table starts
+# two planes below the coverslip, and no higher than `lowest`, the lowest depth it images. The light
+# past the critical angle grows there, by exp(decay) per step, and more than exp(2) would pull the
+# spline off above the coverslip too: such a table starts at the coverslip.
+function _first_plane(psf, z_range, i, glass, lowest)
     rate = _coverslip_decay(psf)
     decay = rate * abs(Float64(step(z_range)))
-    decay > 1.8 && z_range[i] - lowest < step(z_range) && @warn "The light past the critical " *
+    decay > 1.8 && z_range[i] - glass < step(z_range) && @warn "The light past the critical " *
         "angle falls by a factor of $(round(exp(decay); sigdigits=2)) per axial step of this " *
-        "table, and images just above the coverslip may be off by several percent. Use an " *
-        "axial step of at most $(floor(1.4 / rate; sigdigits=2)) μm"
-    below = z_range[i] > lowest + _DEPTH_ROUNDING ? i - 1 : i    # the coverslip may lie between two
-    return max(1, decay < 2 ? below - 2 : below)
+        "table, and images just above the coverslip may be off by several percent" *
+        (decay < 2 ? "" : ", and emitters below it are dark") * ". Use an axial step of at most $(floor(1.4 / rate; sigdigits=2)) μm"
+    below = z_range[i] > glass + _DEPTH_ROUNDING ? i - 1 : i    # the coverslip may lie between two
+    return max(1, decay < 2 ? min(below - 2, searchsortedlast(z_range, lowest)) : below)
 end
 
-# What to sample for a table, the lowest depth it images and the lowest it may sample. A table
-# with samples below its coverslip lends them to a table made from it, where it is dark itself.
-_table_source(psf::AbstractPSF) = psf, Float64(_lowest_depth(psf)), -Inf
+# A z range that reaches down to the coverslip, with the planes below it that `_first_plane` chooses
+# from. Without them half of the labels on the coverslip, whose depths scatter around 0, would be dark.
+function _from_below(z_range, glass, lowest)
+    first(z_range) <= glass + _DEPTH_ROUNDING && last(z_range) >= glass && length(z_range) > 1 || return z_range
+    more = 2 + ceil(Int, (glass - lowest) / step(z_range))
+    # From its end, which leaves the planes asked for as they are, to the last digit.
+    return range(; stop = last(z_range), step = step(z_range), length = length(z_range) + more)
+end
+
+# Period along z of the finest fringes of a PSF, in μm. A cubic table with 8 planes to a period is
+# within 0.05 percent of the peak of a 4Pi PSF, one with 4 within 1 percent, and one with 2 is off
+# by 20 percent.
+_fringe_period(::AbstractPSF) = Inf
+
+function _warn_coarse_fringes(psf, z_range)
+    period = _fringe_period(psf)
+    length(z_range) > 1 && step(z_range) > 1.001 * period / 4 && @warn "The fringes of this PSF " *
+        "repeat every $(round(period; sigdigits=3)) μm along z, too fast for a table with an axial " *
+        "step of $(step(z_range)) μm. Use a step of at most $(floor(period / 8; sigdigits=2)) μm"
+    return nothing
+end
+
+# Planes from -half to half every 0.1 μm, or 8 to a fringe where that is finer. A table does not know
+# its fringes, so a table made from it is as fine.
+function _default_planes(psf, half)
+    finest = min(_fringe_period(psf) / 8, _table_step(psf))
+    return finest < 0.0999 ? range(-half, half; length=2ceil(Int, half / finest - 1e-6) + 1) :
+        range(-half, half, step=0.1)
+end
+_table_step(::AbstractPSF) = Inf
+_table_step(psf::SplinePSF) = Float64(step(psf.z_range))
+
+# A plane, or the coverslip, may be off by a picometer: a depth summed to zero rounds to beside it.
+const _DEPTH_ROUNDING = 1e-6
+
+# z of the coverslip a PSF images from, or -Inf where the depth of an emitter does not set how much
+# of its light is collected.
+_coverslip(psf::AbstractPSF) = isfinite(_lowest_depth(psf)) ? 0.0 : -Inf
+_coverslip(psf::SplinePSF) = Float64(psf.coverslip)
+
+# What to sample for a table, the lowest depth it images, and the lowest and highest it may sample. A
+# table that has a coverslip is dark below it, where it may hold samples: it lends those to a table
+# made from it. Such a table starts and ends where the samples do.
+_table_source(psf::AbstractPSF) = psf, Float64(_lowest_depth(psf)), -Inf, Inf
 function _table_source(psf::SplinePSF)
-    supports_3d(psf) && psf.z_min > first(psf.z_range) || return psf, -Inf, -Inf
+    supports_3d(psf) || return psf, -Inf, -Inf, Inf
     bottom = first(psf.z_range)
     whole = typeof(psf)(psf.spline, psf.x_range, psf.y_range, psf.z_range, psf.x_min, psf.x_max,
         psf.y_min, psf.y_max, bottom, psf.z_max, psf.original_grid, psf.interp_order)
-    return whole, psf.z_min + _DEPTH_ROUNDING, bottom
+    return whole, psf.z_min, bottom, psf.z_max
 end
 
 # --- Core constructors for 2D PSFs ---
@@ -211,6 +258,10 @@ function SplinePSF(psf_stack::AbstractArray{<:Real,2},
                   y_range::AbstractRange;
                   order::Integer=3)
     _warn_stack_scale(psf_stack, x_range, y_range)
+    return _table_2d(psf_stack, x_range, y_range, order)
+end
+
+function _table_2d(psf_stack, x_range, y_range, order)
     # Convert ranges to StepRangeLen{Float64}
     x_range_f64 = convert(StepRangeLen{Float64}, x_range)
     y_range_f64 = convert(StepRangeLen{Float64}, y_range)
@@ -262,10 +313,11 @@ Create a 3D SplinePSF by sampling an existing PSF on a regular grid.
 # Returns
 - `SplinePSF`: A spline interpolation of the sampled PSF
 
-The table is zero outside its ranges, and below the coverslip for a `VectorPSF` whose NA exceeds
-`n_medium`. Start the z range of such a table at least two steps below 0: two samples there are kept,
-and make it accurate just above the coverslip. A plane that holds less than 90 percent of its light warns; widen `x_range`
-and `y_range`.
+The table is zero outside its ranges, and more than λ/30 (20 nm at 0.6 μm) below the coverslip for a
+`VectorPSF` whose NA exceeds `n_medium`. Start the z range of such a table at 0 or below: it holds the
+two or three samples just below the coverslip that make it accurate there, or more where λ/30 takes
+more steps, and none deeper. A table made from another table keeps the planes within the depths of
+that one. A plane that holds less than 90 percent of its light warns; widen `x_range` and `y_range`.
 
 # Example
 ```julia
@@ -281,19 +333,23 @@ function SplinePSF(psf::AbstractPSF,
                   y_range::AbstractRange,
                   z_range::AbstractRange;
                   order::Integer=3)
-    source, lowest, bottom = _table_source(psf)
-    imaged = findall(>=(lowest - _DEPTH_ROUNDING), z_range)
+    source, lowest, bottom, top = _table_source(psf)
+    glass = max(lowest, _coverslip(psf))
+    z_range = _from_below(z_range, _coverslip(psf), lowest)
+    held(z) = bottom - _DEPTH_ROUNDING <= z <= top + _DEPTH_ROUNDING
+    count(held, z_range) < min(2, length(z_range)) && throw(ArgumentError("Fewer than two planes of " *
+        "the z range $z_range μm are within the table to sample, which has planes from $bottom to $top μm"))
+    imaged = findall(z -> held(z) && z >= glass - _DEPTH_ROUNDING, z_range)
     isempty(imaged) && throw(ArgumentError("The z range ends at $(last(z_range)) μm, below " *
-        "$lowest μm, the coverslip of a VectorPSF whose NA exceeds n_medium. z is the depth " *
-        "above the coverslip"))
-    start = max(_first_plane(psf, z_range, first(imaged), lowest),
+        "$glass μm, the coverslip of a VectorPSF whose NA exceeds n_medium. z is the depth above " *
+        "the coverslip"))
+    start = max(_first_plane(psf, z_range, first(imaged), glass, lowest),
         findfirst(>=(bottom - _DEPTH_ROUNDING), z_range))
-    z_range, imaged = z_range[start:end], imaged .- (start - 1)
+    z_range, imaged = z_range[start:last(imaged)], imaged .- (start - 1)
+    _warn_coarse_fringes(psf, z_range)
     psf_stack = _sample_psf_3d(source, x_range, y_range, z_range)
-    stack = view(psf_stack, :, :, imaged)
-    _warn_dropped_light(psf, stack, x_range, y_range, z_range[imaged])
-    _warn_stack_scale(stack, x_range, y_range)
-    return _table_3d(psf_stack, x_range, y_range, z_range, order, lowest - _DEPTH_ROUNDING)
+    _warn_dropped_light(psf, view(psf_stack, :, :, imaged), x_range, y_range, z_range[imaged])
+    return _table_3d(psf_stack, x_range, y_range, z_range, order, lowest, _coverslip(psf))
 end
 
 """
@@ -321,12 +377,10 @@ function SplinePSF(psf::AbstractPSF,
                   y_range::AbstractRange;
                   order::Integer=3)
     # Sample the PSF on the grid (at z=0 for 3D PSFs)
-    supports_3d(psf) && _check_depth(0.0, _lowest_depth(psf))
     psf_stack = _sample_psf_2d(psf, x_range, y_range)
     _warn_dropped_light(psf, psf_stack, x_range, y_range, 0.0:0.0)
     
-    # Create the SplinePSF using the array constructor
-    return SplinePSF(psf_stack, x_range, y_range; order=order)
+    return _table_2d(psf_stack, x_range, y_range, order)
 end
 
 # --- Convenience constructor with auto-ranges ---
@@ -336,7 +390,7 @@ end
               lateral_range::Float64=2.0,
               axial_range::Float64=1.0,
               lateral_step::Float64=0.05,
-              axial_step::Float64=0.1,
+              axial_step::Union{Nothing,Float64}=nothing,
               order::Integer=3)
 
 Create a SplinePSF with automatically calculated sampling ranges.
@@ -345,9 +399,12 @@ Create a SplinePSF with automatically calculated sampling ranges.
 - `psf`: Source PSF to sample
 - `lateral_range`: Half-width of lateral (xy) sampling range in microns
 - `axial_range`: Half-width of axial (z) sampling range in microns. A `VectorPSF` whose NA exceeds
-  `n_medium` has no image below the coverslip: emitters there are outside its table, and dark
+  `n_medium` has no image more than λ/30 below the coverslip: emitters there are outside its table,
+  and dark
 - `lateral_step`: Step size in microns for lateral (xy) sampling (default: 0.05µm = 50nm)
-- `axial_step`: Step size in microns for axial (z) sampling (default: 0.1µm = 100nm)
+- `axial_step`: Step size in microns for axial (z) sampling (default: 0.1µm = 100nm; for a
+  `FourPiPSF`, whose fringes are finer, λ/(16n) with n the index of the sample; for a table, its
+  own step where that is finer)
 - `order`: Interpolation order (default: 3 for cubic)
 
 # Returns
@@ -364,7 +421,7 @@ function SplinePSF(psf::AbstractPSF;
                   lateral_range::Float64=2.0,
                   axial_range::Float64=1.0,
                   lateral_step::Float64=0.05,
-                  axial_step::Float64=0.1,
+                  axial_step::Union{Nothing,Float64}=nothing,
                   order::Integer=3)
     # Calculate ranges with specified step size
     x_range = y_range = range(-lateral_range, lateral_range, step=lateral_step)
@@ -372,23 +429,30 @@ function SplinePSF(psf::AbstractPSF;
     # Use the dimension capability instead of probing evaluation exceptions.
     # Create either a 2D or 3D SplinePSF based on the input PSF
     if supports_3d(psf)
-        z_range = range(-axial_range, axial_range, step=axial_step)
+        z_range = isnothing(axial_step) ? _default_planes(psf, axial_range) :
+            range(-axial_range, axial_range, step=axial_step)
         return SplinePSF(psf, x_range, y_range, z_range; order=order)
     else
         return SplinePSF(psf, x_range, y_range; order=order)
     end
 end
 
+# A coordinate on the end of a table may round to just outside, where the table is dark: 0.1 + 0.2 is
+# more than 0.3. A share of 1e-5 of the table's width is allowed for that, which a camera of 512
+# pixels with edges in single precision needs.
+_table_limits(lo, hi) = (slack = 1e-5 * (hi - lo); (lo - slack, hi + slack))
+_off_table(u, lo, hi) = _outside(u, _table_limits(lo, hi)...)
+
 # Interpolations clamps a coordinate on an end of the table, by the sign of its derivative for a
 # number of ForwardDiff, and any coordinate whose lookup rounds past the last sample. A clamped
 # coordinate has no derivative, so these two move inside by a few units of rounding, derivatives
-# and all: the shift is a constant, since one computed from u would cancel its derivative. Any
-# other number stays, and an end sample is met exactly.
+# and all: the shift is a whole number of δ, since one computed from u would cancel its derivative.
+# Any other number stays, and an end sample is met exactly.
 @inline function _off_the_end(u, spline, d, lo, hi)
     p, δ = _primal(u), _end_margin(lo, hi)
     lo + δ <= p <= hi - δ && return u + zero(δ)
-    p === u && !_past_the_end(spline, d, p) && return u + zero(δ)
-    return p < lo + δ ? u + δ : u - δ
+    p === u && lo <= p <= hi && !_past_the_end(spline, d, p) && return u + zero(δ)
+    return p < lo + δ ? u + (max(ceil((lo - p) / δ), 0) + 1) * δ : u - (max(ceil((p - hi) / δ), 0) + 1) * δ
 end
 _past_the_end(spline::ScaledInterpolation, d, p) =
     Interpolations.coordlookup(spline.ranges[d], p) > length(spline.ranges[d])
@@ -431,8 +495,8 @@ function (psf::SplinePSF)(x::Real, y::Real, z::Real)
     isfinite(x) && isfinite(y) && isfinite(z) || return NaN
 
     # Check bounds using cached Float64 values (avoids type-instability from first/last on ranges)
-    if _outside(x, psf.x_min, psf.x_max) || _outside(y, psf.y_min, psf.y_max) ||
-       _outside(z, psf.z_min, psf.z_max)
+    if _off_table(x, psf.x_min, psf.x_max) || _off_table(y, psf.y_min, psf.y_max) ||
+       _off_table(z, psf.z_min, psf.z_max)
         return zero(Float64)
     end
 
@@ -476,25 +540,15 @@ intensity = spline_psf(0.1, 0.2)
 ```
 """
 function (psf::SplinePSF)(x::Real, y::Real)
+    psf.z_range === nothing || return psf(x, y, 0.0)
     isfinite(x) && isfinite(y) || return NaN
     # Check bounds using cached Float64 values
-    if _outside(x, psf.x_min, psf.x_max) || _outside(y, psf.y_min, psf.y_max)
+    if _off_table(x, psf.x_min, psf.x_max) || _off_table(y, psf.y_min, psf.y_max)
         return zero(Float64)
     end
     y = _off_the_end(y, psf.spline, 1, psf.y_min, psf.y_max)
     x = _off_the_end(x, psf.spline, 2, psf.x_min, psf.x_max)
-
-    # For 2D PSFs
-    if psf.z_range === nothing
-        return _nonnegative(psf.spline(y, x), psf.least)
-    else
-        # For 3D PSFs, check if z=0 is in range
-        if psf.z_min <= 0.0 && psf.z_max >= 0.0
-            return _nonnegative(psf.spline(y, x, 0.0), psf.least)
-        else
-            return zero(Float64)
-        end
-    end
+    return _nonnegative(psf.spline(y, x), psf.least)
 end
 
 # --- Evaluation on a grid of points ---
@@ -509,7 +563,8 @@ const _CardinalTable{N} = ScaledInterpolation{<:Any,N,<:Interpolations.BSplineIn
 _separates(::SplinePSF{<:Any,<:_CardinalTable{2}}) = true
 _separates(::SplinePSF{<:Any,<:_CardinalTable{3}}) = true
 _separates(::SplinePSF{<:Any,<:_CardinalTable{3}}, ::Real) = true
-_lateral_limits(psf::SplinePSF) = (psf.x_min, psf.x_max), (psf.y_min, psf.y_max)
+_lateral_limits(psf::SplinePSF) =
+    _table_limits(psf.x_min, psf.x_max), _table_limits(psf.y_min, psf.y_max)
 
 # A table is a sum over B-spline coefficients c[l, k, m] with weights v(y)[l] v(x)[k] v(z)[m],
 # L along each axis. Summed over m and l first, a coefficient column k gives one strip along y,
@@ -555,13 +610,13 @@ function _separable_grid(::typeof(_intensity), psf::SplinePSF, xs, ys, z::Vararg
     spline = psf.spline
     # A 3D table asked for a point without z gives its plane at z = 0.
     depth = ndims(spline) == 3 && isempty(z) ? (0.0,) : z
-    dark = any(z -> _outside(z, psf.z_min, psf.z_max), depth)
+    dark = any(z -> _off_table(z, psf.z_min, psf.z_max), depth)
     return _spline_grid(Interpolations.coefficients(spline),
         _axis_weights(spline, 2, xs, psf.x_min, psf.x_max),
         _axis_weights(spline, 1, ys, psf.y_min, psf.y_max),
         isempty(depth) ? nothing : only(_axis_weights(spline, 3, depth, psf.z_min, psf.z_max)),
-        [dark || _outside(x, psf.x_min, psf.x_max) for x in xs],
-        [j for (j, y) in enumerate(ys) if _outside(y, psf.y_min, psf.y_max)], psf.least)
+        [dark || _off_table(x, psf.x_min, psf.x_max) for x in xs],
+        [j for (j, y) in enumerate(ys) if _off_table(y, psf.y_min, psf.y_max)], psf.least)
 end
 
 function _spline_grid(coefs, x::Vector{<:Interpolations.WeightedAdjIndex{L}}, y, z,
@@ -645,13 +700,13 @@ function _pixel_weights(spline, d, edges, center, lo, hi)
         clamp(Interpolations.coordlookup(range, inside), 1, length(range))
     end
     touched = map(1:(length(edges) - 1)) do i
-        a, b = minmax(_primal(at[i]), _primal(at[i + 1]))    # edges may run downward
+        a, b = minmax(_primal(at[i]), _primal(at[i + 1]))
         a < b || return 1:0
         max(first(nodes), floor(Int, a - width) + 1):min(last(nodes), ceil(Int, b + width) - 1)
     end
     weights = zeros(eltype(at), maximum(length, touched; init = 0), length(touched))
     for (i, columns) in enumerate(touched), (n, k) in enumerate(columns)
-        weights[n, i] = scale * (_area_below(flag, at[i + 1] - k) - _area_below(flag, at[i] - k))
+        weights[n, i] = scale * abs(_area_below(flag, at[i + 1] - k) - _area_below(flag, at[i] - k))
     end
     return touched, weights
 end
@@ -661,7 +716,7 @@ function _exact_pixels!(result, psf::SplinePSF, edges_x, edges_y, x₀, y₀, z:
     fill!(result, 0)
     spline = psf.spline
     depth = ndims(spline) == 3 && isempty(z) ? (0.0,) : z
-    any(z -> _outside(z, psf.z_min, psf.z_max), depth) && return result
+    any(z -> _off_table(z, psf.z_min, psf.z_max), depth) && return result
     columns, wx = _pixel_weights(spline, 2, edges_x, x₀, psf.x_min, psf.x_max)
     rows, wy = _pixel_weights(spline, 1, edges_y, y₀, psf.y_min, psf.y_max)
     (all(isempty, columns) || all(isempty, rows)) && return result
@@ -767,29 +822,16 @@ end
 
 # --- Integration methods for pixel calculation ---
 
-function integrate_pixels!(
-        result::AbstractMatrix{T},
-        psf::SplinePSF,
-        pixel_edges_x::AbstractVector,
-        pixel_edges_y::AbstractVector,
-        emitter::AbstractEmitter;
-        sampling::Union{Nothing,Integer}=nothing,
-        threaded::Bool = true
-    ) where {T <: Real}
-    if supports_3d(psf) && has_z_coordinate(emitter)
-        if isfinite(emitter.z) && _outside(emitter.z, psf.z_min, psf.z_max)
-            message = "Emitter z=$(emitter.z) is outside SplinePSF z range " *
-                "[$(psf.z_min), $(psf.z_max)]; returning zero photon counts"
-            @warn message maxlog = 1
-        end
-    end
-    return invoke(
-        integrate_pixels!,
-        Tuple{
-            AbstractMatrix{T}, AbstractPSF, AbstractVector, AbstractVector, AbstractEmitter,
-        },
-        result, psf, pixel_edges_x, pixel_edges_y, emitter; sampling, threaded
-    )
+function _check_table_depth(psf::SplinePSF, emitter::AbstractEmitter, dz=0)
+    supports_3d(psf) || return nothing
+    z = has_z_coordinate(emitter) ? emitter.z : 0.0
+    isfinite(z) && _off_table(_float_coordinate(z) + dz, psf.z_min, psf.z_max) || return nothing
+    how = has_z_coordinate(emitter) ? "" : ", taken for an emitter without z,"
+    iszero(dz) || (how *= " in a plane shifted by $dz μm")
+    message = "Emitter z=$z$how is outside SplinePSF z range " *
+        "[$(psf.z_min), $(psf.z_max)]; returning zero photon counts"
+    @warn message _id = (:dark_table, has_z_coordinate(emitter), iszero(dz)) maxlog = 1
+    return nothing
 end
 
 """
@@ -809,7 +851,7 @@ Integrate the spline over every camera pixel, exactly: it is a sum of polynomial
 - `camera`: Camera geometry
 - `emitter`: Emitter with position information
 - `support`: Region to calculate (default: Inf = full image)
-  - If Real: radius in microns around emitter
+  - If Real: half the side of a square around the emitter, in microns
   - If Tuple: explicit (x_min, x_max, y_min, y_max) in microns
 - `sampling`: 1 takes the value at the pixel center times the pixel area, as a table of pixel values
   needs; any other number gives the exact integral, as the default does
@@ -867,7 +909,7 @@ Integrate PSF amplitude (complex) over camera pixels.
 - `camera`: Camera geometry
 - `emitter`: Emitter with position information
 - `support`: Region to calculate (default: Inf = full image)
-  - If Real: radius in microns around emitter
+  - If Real: half the side of a square around the emitter, in microns
   - If Tuple: explicit (x_min, x_max, y_min, y_max) in microns
 - `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
 - `threaded`: Not used: an image from this PSF is computed on one thread

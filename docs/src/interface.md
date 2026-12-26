@@ -35,7 +35,7 @@ pixels_amplitude = integrate_pixels_amplitude(psf, camera, emitter)
 
 # Optional parameters
 pixels = integrate_pixels(psf, camera, emitter; 
-                         support=0.5,    # 0.5μm radius around emitter
+                         support=0.5,    # 0.5μm around the emitter in x and in y
                          sampling=4,     # 4×4 points per pixel
                          threaded=true)  # Use multithreading
 ```
@@ -51,7 +51,7 @@ All integration functions accept these optional parameters:
 
 1. **Support Region** (`support`): Limits calculations to regions where the PSF has significant contribution
    ```julia
-   # Calculate only within a radius of 0.5μm around the emitter
+   # Calculate only a square of 1μm around the emitter, 0.5μm to each side
    pixels = integrate_pixels(psf, camera, emitter, support=0.5)
 
    # Or specify an explicit region
@@ -78,8 +78,8 @@ All integration functions accept these optional parameters:
    | 0.30 μm | 109% | 18% | 1.7% | 0.003% |
 
    A z dipole errs more: 0.45% and 2.9% with `sampling=2` at 0.10 and 0.16 μm. Two points are too
-   few from about 0.17 μm, where the total light goes wrong as well; `integrate_pixels` warns when
-   `sampling` is above 1 and at most half of what the default would use.
+   few from about 0.17 μm, and from about 0.25 μm the total light goes wrong as well. `integrate_pixels`
+   warns when `sampling` is above 1 and at most half of what the default would use.
 
    `sampling=1` is the value at the pixel center times the pixel area; it is right only for a
    [`SplinePSF`](psfs/splinepsf.md) made from pixel values. Any other number changes nothing in the

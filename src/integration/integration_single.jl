@@ -239,7 +239,7 @@ Automatically handles z-coordinate if both PSF and emitter support it.
 - `pixel_edges_y::AbstractVector`: Y-coordinate edges of pixels in microns
 - `emitter::AbstractEmitter`: Emitter with position in microns relative to camera
 - `support`: Region to calculate (default: Inf = full image)
-  - If Real: radius in microns around emitter
+  - If Real: half the side of a square around the emitter, in microns
   - If Tuple: explicit (x_min, x_max, y_min, y_max) in microns
 - `sampling::Union{Nothing,Integer}=nothing`: Gauss-Legendre points per pixel axis; `nothing`
   chooses enough of them for the PSF and pixel size, at least 3
@@ -262,7 +262,7 @@ psf = GaussianPSF(0.15)  # σ = 150nm
 # Calculate over full image
 pixels = integrate_pixels(psf, pixel_edges_x, pixel_edges_y, emitter)
 
-# Calculate only within a 0.5μm radius of the emitter
+# Calculate only within 0.5μm of the emitter in x and in y
 pixels_roi = integrate_pixels(psf, pixel_edges_x, pixel_edges_y, emitter, support=0.5)
 ```
 
@@ -336,7 +336,7 @@ integral of its spline for any but 1.
 - `camera::AbstractCamera`: Camera geometry defining pixel edges in microns
 - `emitter::AbstractEmitter`: Emitter with position in microns relative to camera
 - `support`: Region to calculate (default: Inf = full image)
-  - If Real: radius in microns around emitter
+  - If Real: half the side of a square around the emitter, in microns
   - If Tuple: explicit (x_min, x_max, y_min, y_max) in microns
 - `sampling::Union{Nothing,Integer}=nothing`: Gauss-Legendre points per pixel axis; `nothing`
   chooses enough of them for the PSF and pixel size, at least 3
@@ -393,7 +393,7 @@ Automatically handles z-coordinate if both PSF and emitter support it.
 - `pixel_edges_y::AbstractVector`: Y-coordinate edges of pixels in microns
 - `emitter::AbstractEmitter`: Emitter with position in microns relative to camera
 - `support`: Region to calculate (default: Inf = full image)
-  - If Real: radius in microns around emitter
+  - If Real: half the side of a square around the emitter, in microns
   - If Tuple: explicit (x_min, x_max, y_min, y_max) in microns
 - `sampling::Union{Nothing,Integer}=nothing`: Gauss-Legendre points per pixel axis; `nothing`
   chooses enough of them for the PSF and pixel size, at least 3
@@ -480,7 +480,7 @@ This version takes a camera object instead of explicit pixel edges.
 - `camera::AbstractCamera`: Camera geometry defining pixel edges in microns
 - `emitter::AbstractEmitter`: Emitter with position in microns relative to camera
 - `support`: Region to calculate (default: Inf = full image)
-  - If Real: radius in microns around emitter
+  - If Real: half the side of a square around the emitter, in microns
   - If Tuple: explicit (x_min, x_max, y_min, y_max) in microns
 - `sampling::Union{Nothing,Integer}=nothing`: Gauss-Legendre points per pixel axis; `nothing`
   chooses enough of them for the PSF and pixel size, at least 3

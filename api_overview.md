@@ -82,8 +82,8 @@ end
 
 # Zernike aberration coefficients
 struct ZernikeCoefficients{T}
-    phase::Vector{T}      # Phase coefficients (radians)
     mag::Vector{T}        # Magnitude coefficients
+    phase::Vector{T}      # Phase coefficients (radians)
 end
 ```
 
@@ -125,7 +125,7 @@ A pixel value is the PSF integrated over the pixel. `sampling` is the number of 
 points per pixel axis; the default follows from the pixel size and λ/NA, at least 3. A
 `SplinePSF` is integrated exactly for any `sampling` but 1, the pixel center.
 Wavelengths outside 0.1 to 10 μm and Gaussian widths outside 0.01 to 10 μm warn.
-A `VectorPSF` with `nₐ > n_medium` refuses emitters below the coverslip (z < 0); use `z_stage`
+A `VectorPSF` with `nₐ > n_medium` refuses emitters more than λ/30 below the coverslip (z = 0); use `z_stage`
 to move the focal plane. A `DipoleEmitter3D` must have the dipole of the PSF; a PSF that does not say
 which dipole it models, such as a `SplinePSF`, warns.
 
@@ -133,8 +133,8 @@ Gaussian pixel integration uses exact erf differences for any `sampling`,
 including explicit pixel edges and multiple emitters. Values are photon counts:
 the PSF integral times `emitter.photons`.
 
-Rendering a finite emitter z outside a 3D spline's sampled z range warns once
-and returns a zero image.
+Rendering a finite emitter z outside a 3D spline's sampled z range, also as a
+`PlanePSF` of the spline shifts it, warns once and returns a zero image.
 
 ### PSF with Aberrations
 
@@ -198,7 +198,7 @@ emitter = Emitter3D(x, y, z, photons)    # 3D
 # Generate image
 image = integrate_pixels(psf, camera, emitter)
 
-# With support region (faster computation)
+# Only within 0.5 microns of the emitter in x and in y (faster computation)
 image = integrate_pixels(psf, camera, emitter; support=0.5)
 
 # Multiple emitters
@@ -326,9 +326,8 @@ emitters = [
 # Generate image
 image = integrate_pixels(psf, camera, emitters; support=0.7)
 
-# Add noise (Poisson + Gaussian read noise)
-# Note: Use your preferred noise simulation method
-# For example: noisy_image = image + sqrt.(image) .* randn(size(image))  # Simple Poisson approximation
+# Add noise. Shot noise is Poisson; for bright pixels a Gaussian of the same variance is close:
+# noisy_image = image .+ sqrt.(image) .* randn(size(image))
 noisy_image = image .+ 0.01 * randn(size(image))  # Gaussian read noise
 ```
 
@@ -355,7 +354,7 @@ camera = IdealCamera(64, 64, 0.1)
 for (i, z) in enumerate(z_positions)
     emitter = Emitter3D(3.2, 3.2, z, 1000.0)
     image = integrate_pixels(psf_tetrapod, camera, emitter)
-    # PSF rotates with z, enabling 3D localization
+    # The shape of the PSF changes with z, enabling 3D localization
 end
 ```
 
@@ -368,7 +367,7 @@ using MicroscopePSFs
 psf = ScalarPSF(1.4, 0.532, 1.52)
 
 # Compute FWHM at focus
-x = -1.0:0.01:1.0
+x = -1.0:0.001:1.0
 y = 0.0
 z = 0.0
 intensity = [psf(xi, y, z) for xi in x]
@@ -419,7 +418,8 @@ v = VectorPSF(1.2, 0.68; n_medium=1.33, n_coverslip=1.33, n_immersion=1.33)
 fields = dipole_fields(v, 0.1, 0.0, 0.2)
 intensity = sum(sum(abs2, E) for E in fields)
 
-# Emitter-side high-NA defocus: evaluates s at z + dz.
+# Emitter-side high-NA defocus: evaluates s at z + dz. For a VectorPSF with NA > n_medium
+# the light stays that of the emitter's depth z.
 plane = PlanePSF(s; dz=0.2)
 
 # Camera polarization: 1 passes Ex/H, 2 passes Ey/V. Not renormalized.
@@ -440,7 +440,9 @@ The forward law is `expected image i = N * mc.transmission[i] *
 integrate_pixels(mc.channels[i], camera_i, unit-photon emitter at
 channel_position(mc, i, x, y, z))`. Registration is in absolute camera
 microns, so it survives crops; `z_offset[i]` adds to z with the same sign as
-`PlanePSF.dz`. The reference transform is identity with zero axial offset.
+`PlanePSF.dz`, but moves the emitter in depth too: with NA > `n_medium` use a
+`PlanePSF`, or a table made from one, as the channel. The reference transform is
+identity with zero axial offset.
 
 Channel PSFs must integrate to one alone, with 4Pi phase channels normalized
 on average over the fringe. Raw `AnalyzerPSF` channels already carry the

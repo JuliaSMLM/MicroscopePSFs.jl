@@ -16,7 +16,9 @@ using ForwardDiff, Enzyme, Zygote
         # Coordinates of one type, and Float32 optics, are what broke here before.
         scalar = ScalarPSF(1.2f0, 0.6f0, 1.33f0; grid_size = 16)
         edges, weights = 0.0:0.1:0.8, [sin(i + 2j) for i in 1:8, j in 1:8]
-        for (psf, depths) in ((table, (0.13, -0.5, 0.7)), (scalar, (0.13,))), z in depths
+        plane = PlanePSF(VectorPSF(1.4, 0.6; n_medium = 1.33, grid_size = 16); dz = 0.2)
+        for (psf, depths) in ((table, (0.13, -0.5, 0.7, -0.5 - 1.0e-7, nextfloat(0.7))), (scalar, (0.13,)), (plane, (0.13,)),
+                (PlanePSF(table; dz = 0.1), (0.7 - 0.1 + 1.0e-12,))), z in depths
             loss(u) = sum(weights .* integrate_pixels(
                 psf, edges, edges, Emitter3D(promote(0.41, 0.39, u, 1.0)...); threaded = false))
             expected = ForwardDiff.derivative(loss, z)
@@ -41,7 +43,8 @@ using ForwardDiff, Enzyme, Zygote
 
     @testset "Zygote: single points" begin
         # Zygote needs the rule that Interpolations has for the call of a table.
-        for at in ((0.11, -0.22, 0.13), (0.6, -0.6, 0.7))
+        # The last two are on an end but for rounding.
+        for at in ((0.11, -0.22, 0.13), (0.6, -0.6, 0.7), (0.11, -0.22, nextfloat(0.7)), (0.6 + 1.0e-7, -0.6 - 1.0e-7, -0.5 - 1.0e-7))
             expected = ForwardDiff.gradient(v -> table(v...), collect(at))
             @test collect(Zygote.gradient(table, at...)) ≈ expected rtol = 1.0e-10
         end

@@ -14,7 +14,7 @@ using Enzyme
 psf = AiryPSF(1.4, 0.532)
 
 # Setup camera 
-nx, ny, pixel_size = 20, 10, 0.05  # 100 nm pixels
+nx, ny, pixel_size = 20, 10, 0.05  # 50 nm pixels
 camera = IdealCamera(nx, ny, pixel_size)
 
 # Render an image with a single emitter
@@ -47,7 +47,7 @@ psf = ScalarPSF(1.4, 0.532, 1.52; zernike_coeffs=zc)
 # Create SplinePSF for speed
 xy_sampling, z_sampling = 0.05, 0.1
 x_range = y_range = -1.0:xy_sampling:1.0
-z_range = -1.0:xy_sampling:1.0
+z_range = -1.0:z_sampling:1.0
 psf_spline = SplinePSF(psf, x_range, y_range, z_range)
 
 # Setup camera
@@ -86,7 +86,7 @@ dipole = DipoleVector(1.0, 0.0, 0.0)  # x-dipole
 emitter = Emitter3D(0.5, 0.5, 0.0, 1000.0)  # Emitter on coverslip
 
 # Setup camera
-nx, ny, pixel_size = 20, 20, 0.05  # 100 nm pixels
+nx, ny, pixel_size = 20, 20, 0.05  # 50 nm pixels
 camera = IdealCamera(nx, ny, pixel_size)
 
 z_stack = Vector{Array{Float64}}()
@@ -128,7 +128,6 @@ using Enzyme
 # Camera setup
 nx, ny, pixel_size = 20, 20, 0.1  # 100 nm pixels
 camera = IdealCamera(nx, ny, pixel_size)
-camera = IdealCamera(nx, ny, pixel_size)
 
 # Create PSF with astigmatism
 zc = ZernikeCoefficients(15)
@@ -138,11 +137,11 @@ psf = ScalarPSF(1.2, 0.6, 1.33; zernike_coeffs=zc)
 # Calc derivative image 
 x_range = y_range = range(-0.5, 0.5, 40)  # PSF field coordinates
 
-# Calculate the PSF and its derivatives using Enzyme
-dx_values = [Enzyme.autodiff(Enzyme.Reverse, x -> psf(x, y, 0.0), Active, Active(x))[1][1] for x in x_range, y in y_range]
-dy_values = [Enzyme.autodiff(Enzyme.Reverse, y -> psf(x, y, 0.0), Active, Active(y))[1][1] for x in x_range, y in y_range]
-dz_values = [Enzyme.autodiff(Enzyme.Reverse, z -> psf(x, y, z), Active, Active(0.0))[1][1] for x in x_range, y in y_range]
-psf_arr = [psf(x, y, 0.0) for x in x_range, y in y_range]
+# Calculate the PSF and its derivatives using Enzyme, as [y, x] arrays
+dx_values = [Enzyme.autodiff(Enzyme.Reverse, x -> psf(x, y, 0.0), Active, Active(x))[1][1] for y in y_range, x in x_range]
+dy_values = [Enzyme.autodiff(Enzyme.Reverse, y -> psf(x, y, 0.0), Active, Active(y))[1][1] for y in y_range, x in x_range]
+dz_values = [Enzyme.autodiff(Enzyme.Reverse, z -> psf(x, y, z), Active, Active(0.0))[1][1] for y in y_range, x in x_range]
+psf_arr = [psf(x, y, 0.0) for y in y_range, x in x_range]
 
 # Plot with CairoMakie
 fig = Figure()

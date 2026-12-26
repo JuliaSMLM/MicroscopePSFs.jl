@@ -49,10 +49,10 @@ function integrate_pixels!(
     x₀, y₀ = _float_coordinate(emitter.x), _float_coordinate(emitter.y)
     photons = _float_coordinate(emitter.photons)
     x_integrals = [
-        erf((edges_x[i] - x₀) / scale, (edges_x[i + 1] - x₀) / scale) / 2 for i in 1:nx
+        abs(erf((edges_x[i] - x₀) / scale, (edges_x[i + 1] - x₀) / scale)) / 2 for i in 1:nx
     ]
     y_integrals = [
-        erf((edges_y[j] - y₀) / scale, (edges_y[j + 1] - y₀) / scale) / 2 for j in 1:ny
+        abs(erf((edges_y[j] - y₀) / scale, (edges_y[j + 1] - y₀) / scale)) / 2 for j in 1:ny
     ]
     function integrate_column(i)
         for j in 1:ny

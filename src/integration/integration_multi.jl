@@ -18,7 +18,7 @@ Integrate PSF intensity over camera pixels for multiple emitters with optional s
 - `pixel_edges_x`, `pixel_edges_y`: Arrays defining pixel edge coordinates
 - `emitters`: Vector of emitters with position information
 - `support`: Region to calculate for each emitter (default: Inf = full image)
-  - If Real: radius in microns around each emitter
+  - If Real: half the side of a square around each emitter, in microns
   - If Tuple: explicit (x_min, x_max, y_min, y_max) in microns (fixed region for all emitters)
 - `sampling`: Gauss-Legendre points per pixel axis (default: chosen from the PSF and pixel size)
 - `threaded`: Whether to use multi-threading for integration (default: true)
@@ -43,6 +43,7 @@ function integrate_pixels(
 )
     # Return zeros if no emitters
     isempty(emitters) && return zeros(Float64, length(pixel_edges_y)-1, length(pixel_edges_x)-1)
+    _check_depths(psf, emitters)
     
     # Determine result type from first emitter (promotion will happen automatically)
     T = _photon_result_type(typeof(emitters[1].photons))
@@ -160,6 +161,7 @@ function integrate_pixels_amplitude(
     threaded::Bool=true
 )
     _check_amplitude_integration(psf, support)
+    _check_depths(psf, emitters)
     T = isempty(emitters) ? Complex{Float64} :
         Complex{_photon_result_type(typeof(first(emitters).photons))}
     result = zeros(T, length(pixel_edges_y) - 1, length(pixel_edges_x) - 1,
