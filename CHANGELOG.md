@@ -3,31 +3,6 @@
 Changes a caller has to act on. Full notes for every version are on the
 [releases page](https://github.com/JuliaSMLM/MicroscopePSFs.jl/releases).
 
-## [Unreleased]
-
-- `PlanePSF(psf; dz)` of a `VectorPSF` whose NA exceeds `n_medium` keeps the light of the emitter's own depth.
-  `dz` moved the emitter in depth as well, which changed the light past the critical angle: at NA 1.4 in water, a
-  plane shifted by 0.4 μm held 21 percent too little light for an emitter 0.05 μm above the coverslip, and a depth
-  fitted with it and an unshifted plane came out 56 nm too deep (14 nm at 0.15 μm, 4 nm too shallow at 0.3 μm).
-  Such a plane refuses emitter depths below the coverslip, whatever its `dz`; it refused depths below `-dz`. Code
-  that used `dz` to count z from another depth should add that depth to the z of the emitter instead.
-- A `z_offset` of a `MultiChannelPSF` on such a PSF, and either kind of shift on a table made from one, still move the
-  emitter in depth and now warn. Use `PlanePSF(psf; dz)`, or a table made from it, as the channel.
-- `update_pupils!` of a `VectorPSF` that stores both a pupil and coefficients rebuilds from the pupil, as before, and
-  now warns when the coefficients differ from it by more than 0.1 percent; a change of them was dropped in silence.
-- An emitter at `NaN` gives an image of `NaN` with a finite `support` too, where it was left out.
-- `SplinePSF(psf)` of a `FourPiPSF` takes 8 planes to a fringe, an axial step of λ/(16n), where it took 0.1 μm: about
-  two to a fringe, off by up to 39 percent of the peak at 532 nm and 11 percent at 680 nm. Such a table is larger and
-  takes longer to make. A step above λ/(8n) given by the caller warns. The default step of a table made from a table
-  is that of its source where it is finer than 0.1 μm.
-- A point, pixel center or depth on the end of a table that rounds to just outside is on it: 0.1 + 0.2 is more than 0.3,
-  and an emitter 0.1 μm deep in a plane shifted by 0.2 μm was dark on a table to 0.3 μm.
-- Pixel edges that run downward, as of a mirrored camera, give the mirrored image. One axis of them gave negative
-  photons, and a `SplinePSF` a dark image.
-- New warnings: a `ScalarPSF` or `VectorPSF` given a pupil and another description of it that differ by a constant phase,
-  which shifts the fringes of a `FourPiPSF` made from it; `integrate_pixels` of an emitter without z on a `SplinePSF`
-  whose z range leaves out 0, which is dark. The warning about light lost by a small table counts the samples on its rim by half.
-
 ## [0.5.8] - 2026-12-25
 
 Comparisons are with 0.5.7, at NA 1.4 and wavelength 0.6 μm.
@@ -49,19 +24,40 @@ Comparisons are with 0.5.7, at NA 1.4 and wavelength 0.6 μm.
   by 20 pixels takes 10 to 15 times less time from a `SplinePSF`, about 190 times less from a `ScalarPSF` and about
   1,000 times less from a `VectorPSF`. An `AiryPSF` image takes about twice the time.
 - Pupil PSFs are zero at and beyond L/2 from the emitter in either lateral coordinate,
-  where L = (grid_size - 1) λ / (2 NA); images on frames wider than L change.
+  where L = (grid_size - 1) λ / (2 NA); images that reach that far from an emitter change.
 - The image of a `SplinePSF` is the exact integral of its spline over every pixel, for any `sampling` but 1, and
   for PSFs shifted by a `PlanePSF` too.
 - A `SplinePSF` of non-negative samples is cut off at zero where its interpolation dips below, and so are the
   pixels of its images. One with negative samples, such as a measured stack with its background subtracted, is
   interpolated as given, as before.
-- PSFs with all parameters and coordinates in `Float32` return `Float32`.
+- PSFs with all parameters and coordinates in `Float32` return `Float32`, but for a `FourPiPSF`.
+- Derivatives with ForwardDiff on the end of a table, and the second derivative at the center of an `AiryPSF`, are
+  right. Some were 0.
+- `PlanePSF(psf; dz)` of a `VectorPSF` whose NA exceeds `n_medium` keeps the light of the emitter's own depth. `dz`
+  moved the emitter in depth as well, which changed the light past the critical angle: in water, a plane shifted by
+  0.4 μm held 21 percent too little light for an emitter 0.05 μm above the coverslip. A depth fitted there with
+  it and an unshifted plane came out 20 to 80 nm too deep, depending on the focus and the background. Code that used
+  `dz` to count z from another depth should add that depth to the z of the emitter instead.
+- `SplinePSF(psf)` of a `FourPiPSF` takes 8 planes to a fringe, an axial step of λ/(16n), where it took 0.1 μm: about
+  two to a fringe, off for NA 1.2 and index 1.518 by up to 40 percent of the peak at 532 nm and 11 percent at 680 nm.
+  Such a table is larger. The default step of a table made from a table is that of its source where it is finer than
+  0.1 μm.
+- **Make saved tables again** if they are of a `FourPiPSF` with an axial step above λ/(8n), of a `VectorPSF` whose NA
+  exceeds `n_medium`, or of a `PlanePSF` of one. A table saved by an earlier version keeps its samples, right or wrong,
+  and does not know its optics, so a shift of it gives no warning. If such a file warns that its planes do not integrate
+  to 1, do not rescale it: it can hold samples from below the coverslip, or a part of the light only.
+- A point, pixel center or depth on the end of a table that rounds to just outside is on it: 0.1 + 0.2 is more than 0.3,
+  and an emitter 0.1 μm deep in a plane shifted by 0.2 μm was dark on a table to 0.3 μm.
+- Pixel edges that run downward, as of a mirrored camera, give the mirrored image. With one axis of them the photons
+  were negative.
+- An emitter at `NaN` gives an image of `NaN` with a finite `support` too, where the image was zero.
 
 Refused, where the image was not that of the inputs:
 
 - `VectorPSF` with NA above `n_medium` at depths below the coverslip (z < 0), where images held more light than was
-  emitted: move the focal plane with `z_stage`. A `SplinePSF` made from one is zero there, whatever its z range,
-  and keeps at most two samples below the coverslip.
+  emitted: move the focal plane with `z_stage`. A `SplinePSF` made from one is zero there, also where its z range
+  goes below, and keeps at most three samples below the coverslip. A `PlanePSF` of one refuses the same depths,
+  whatever its `dz`.
 - `ScalarPSF` with a pupil, and `VectorPSF` with a base pupil, made for another NA or wavelength. A pupil made for
   another index takes the index of the `ScalarPSF`, where its own set the defocus.
 - `ScalarPSF` and `VectorPSF` with a pupil and Zernike coefficients that give another pupil; the coefficients were
@@ -77,6 +73,15 @@ New warnings:
 - `SplinePSF`: a table that holds less than 90 percent of a plane's light, a stack that does not integrate to
   about 1, an emitter outside the depths it images, and an axial step too long for the light past the critical
   angle, which falls fastest for a high NA over a low `n_medium`.
+- A `z_offset` of a `MultiChannelPSF` on a `VectorPSF` whose NA exceeds `n_medium`, and either kind of shift on a table
+  that this version makes from one: these still move the emitter in depth. Use `PlanePSF(psf; dz)`, or a table made
+  from it, as the channel.
+- A `SplinePSF` of a `FourPiPSF` with an axial step above λ/(8n).
+- `update_pupils!` of a `VectorPSF` that stores both a pupil and coefficients, when the coefficients differ from the
+  pupil by more than 0.1 percent. It rebuilds from the pupil, as before, and dropped the change in silence.
+- A `ScalarPSF` or `VectorPSF` given a pupil and another description of it that differ by a constant phase, which
+  shifts the fringes of a `FourPiPSF` made from it.
+- `integrate_pixels` of an emitter without z on a `SplinePSF` whose z range leaves out 0: the image is dark.
 - `integrate_pixels` with a `DipoleEmitter3D` and a PSF that does not say which dipole it models, such as a `SplinePSF`.
 - A wavelength outside 0.1 to 10 μm or a Gaussian width outside 0.01 to 10 μm.
 - Positional `ScalarPSF` with a pupil whose energy is not 1: images hold that many times the photons. A pupil that
