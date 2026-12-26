@@ -281,7 +281,7 @@ function _calculate_field_amplitude(
     if isnan(x) || isnan(y) || isnan(z)
         return fill!(result, Complex{T}(NaN, NaN))
     end
-    _check_depth(z, _lowest_depth(nₐ, n_medium))
+    _check_depth(z, _lowest_depth(nₐ, λ, n_medium))
     _check_vector_defocus(pupil, nₐ, λ, n_medium, n_immersion, z_stage, focus)
     halfwidth = _alias_free_halfwidth(pupil)
     if _outside_field_window(x, halfwidth) || _outside_field_window(y, halfwidth)

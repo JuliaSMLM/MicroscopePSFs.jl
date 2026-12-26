@@ -78,8 +78,8 @@ All integration functions accept these optional parameters:
    | 0.30 μm | 109% | 18% | 1.7% | 0.003% |
 
    A z dipole errs more: 0.45% and 2.9% with `sampling=2` at 0.10 and 0.16 μm. Two points are too
-   few from about 0.17 μm, where the total light goes wrong as well; `integrate_pixels` warns when
-   `sampling` is above 1 and at most half of what the default would use.
+   few from about 0.17 μm, and from about 0.25 μm the total light goes wrong as well. `integrate_pixels`
+   warns when `sampling` is above 1 and at most half of what the default would use.
 
    `sampling=1` is the value at the pixel center times the pixel area; it is right only for a
    [`SplinePSF`](psfs/splinepsf.md) made from pixel values. Any other number changes nothing in the

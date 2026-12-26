@@ -270,7 +270,7 @@ Fourier transform yields the field at emitter depth `z` and stage position `z_st
 - The modified `vp`
 """
 function apply_defocus!(vp::VectorPupilFunction, z::Real, z_stage::Real=zero(z))
-    _check_depth(z, _lowest_depth(vp.nₐ, vp.n_medium))
+    _check_depth(z, _lowest_depth(vp.nₐ, vp.λ, vp.n_medium))
     grid_size = size(vp.Ex.field, 1)
     kmax_val = vp.nₐ / vp.λ
     kpixel = 2 * kmax_val / (grid_size - 1)

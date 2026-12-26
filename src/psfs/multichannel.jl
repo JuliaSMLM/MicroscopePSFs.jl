@@ -77,9 +77,9 @@ _check_table_depth(p::PlanePSF, emitter::AbstractEmitter, dz=0) =    # a plane n
     has_z_coordinate(emitter) ? _check_table_depth(p.psf, emitter, dz + p.dz) : nothing
 _coverslip_decay(p::PlanePSF) = _coverslip_decay(p.psf)
 function _table_source(p::PlanePSF)
-    _is_table(p) || return p, Float64(_lowest_depth(p)), -Inf
-    source, lowest, bottom = _table_source(p.psf)
-    return PlanePSF(source; dz = p.dz), lowest - p.dz, bottom - p.dz
+    _is_table(p) || return p, Float64(_lowest_depth(p)), -Inf, Inf
+    source, depths... = _table_source(p.psf)
+    return PlanePSF(source; dz = p.dz), (depths .- p.dz)...
 end
 _coverslip(p::PlanePSF) = _coverslip(p.psf) - (_is_table(p) ? p.dz : zero(p.dz))
 _psf_dipole(p::PlanePSF) = _psf_dipole(p.psf)

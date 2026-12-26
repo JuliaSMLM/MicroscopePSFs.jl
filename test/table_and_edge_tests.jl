@@ -202,12 +202,99 @@ end
             @test second(0.1, 0.2, z - dz) ≈ table(0.1, 0.2, z) rtol = 1.0e-9
         end
         @test second(0.1, 0.2, start - dz - 0.05) == 0
-        @test_throws r"below .* μm, (the coverslip|where the table to sample begins)" SplinePSF(
+        @test_throws r"Fewer than two planes|below .* μm, the coverslip" SplinePSF(
             source, across, across, (-0.5:0.1:-0.1) .- dz)
     end
     # Two samples below the coverslip are kept, or three where no plane lies on it.
     @test first(SplinePSF(lens, across, across, -0.6:0.1:0.4).z_range) ≈ -0.2
     @test first(SplinePSF(lens, across, across, -0.65:0.1:0.35).z_range) ≈ -0.25
+end
+
+# Labels on the coverslip scatter around z = 0 by their size, and fitted depths by their noise.
+@testset "An emitter just below the coverslip has an image" begin
+    edges, energy = -0.5:0.1:0.5, MicroscopePSFs._vector_pupil_energy
+    quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
+    # λ/30 below is imaged, 20 nm at 0.6 μm, in whatever unit the lengths are.
+    for (NA, most) in ((1.4, 1.06), (1.49, 1.12)), unit in (1.0, 1.0e3), dipole in ((), (DipoleVector(0.0, 0.0, 1.0),))
+        lens = quiet(() -> VectorPSF(NA, 0.6unit, dipole...; grid_size = 32))
+        light(z) = (p = pupil_at(lens, z * unit); sum(energy, p isa Vector ? p : [p]))
+        @test 1 < light(-0.0199) < most
+        @test_throws r"below the coverslip" light(-0.021)
+        for psf in (lens, PlanePSF(lens; dz = 0.3unit), AnalyzerPSF(lens; component = 1))
+            image(z) = integrate_pixels(psf, unit .* edges, unit .* edges,
+                Emitter3D(0.03unit, -0.02unit, z * unit, 1.0))
+            # It goes on smoothly from the images above, and so do its derivatives.
+            @test image(-0.005) ≈ 2image(0.0) .- image(0.005) rtol = 5.0e-3
+            f(z) = psf(0.1unit, 0.0, z * unit)
+            @test ForwardDiff.derivative(f, -0.005) ≈ (f(-0.004) - f(-0.006)) / 0.002 rtol = 1.0e-4
+            @test_throws r"below the coverslip" image(-0.021)
+            @test_throws r"below the coverslip" f(-0.021)
+        end
+    end
+    # Tables of it have the same depths: with coarse or fine steps, of a table, and from a file.
+    across, lens = -1.0:0.05:1.0, VectorPSF(1.4, 0.6; grid_size = 32)
+    table = SplinePSF(lens, across, across, -0.3:0.1:0.5)
+    fine = SplinePSF(lens, across, across, -0.05:0.005:0.05)
+    @test fine.z_range[1] ≈ -0.02
+    # A range that reaches down to the coverslip gets the planes below that it needs.
+    from_glass = SplinePSF(lens, across, across, 0.0:0.1:0.5)
+    for t in (from_glass, SplinePSF(lens, across, across, -0.1:0.1:0.5))
+        @test t.z_range ≈ table.z_range && t.original_grid ≈ table.original_grid
+    end
+    @test first(SplinePSF(lens, across, across, 0.1:0.1:0.5).z_range) == 0.1
+    @test SplinePSF(ScalarPSF(1.4, 0.6, 1.518; grid_size = 32), across, across, 0.0:0.1:0.5).z_range == 0.0:0.1:0.5
+    membrane = [Emitter3D(x, y, z, 100.0) for (x, y, z) in
+        ((0.1, 0.1, 0.004), (-0.2, 0.0, -0.003), (0.0, 0.2, -0.008), (0.2, -0.1, 0.0), (0.1, -0.2, -0.015))]
+    mktempdir() do dir
+        loaded = load_psf(save_psf(joinpath(dir, "table.h5"), table))
+        for t in (lens, table, fine, from_glass, loaded, SplinePSF(table, across, across, -0.3:0.1:0.5),
+                SplinePSF(table, across, across, 0.0:0.1:0.5))
+            image = @test_logs min_level = Warn integrate_pixels(t, edges, edges, membrane)
+            @test image ≈ integrate_pixels(lens, edges, edges, membrane) rtol = 5.0e-3
+            t === lens && continue
+            @test t(0.1, 0.2, -0.021) == 0
+        end
+    end
+end
+
+@testset "Emitters too deep below the coverslip are counted" begin
+    edges, lens = -0.2:0.1:0.2, VectorPSF(1.4, 0.6, DipoleVector(1.0, 0.0, 0.0); grid_size = 24)
+    at(zs...) = [Emitter3D(0.0, 0.0, z, 1.0) for z in zs]
+    for psf in (lens, PlanePSF(lens; dz = 0.2)), image in (integrate_pixels, integrate_pixels_amplitude)
+        @test_throws r"2 of 4 emitters are more than 0.02 μm below the coverslip, z = 0, the deepest at z=-0.3 μm.*z_stage" image(
+            psf, edges, edges, at(0.1, -0.1, -0.01, -0.3))
+        @test_throws r"Emitter z=-0.1 μm is more than 0.02 μm below" image(psf, edges, edges, at(-0.1))
+    end
+    @test_throws r"1 of 2 emitters" integrate_pixels(lens, IdealCamera(4, 4, 0.1), at(-0.1, 0.0))
+end
+
+@testset "A table made from a table ends where that one does" begin
+    across = -0.8:0.1:0.8
+    source = SplinePSF(ScalarPSF(1.2, 0.6, 1.33; grid_size = 32), across, across, -0.5:0.1:0.5)
+    # Planes beyond the source were added as zeros, which pulled the images near its ends down.
+    for (psf, dz, z_range, ends) in ((source, 0.0, -1.0:0.1:1.0, (-0.5, 0.5)), (source, 0.0, -0.3:0.1:1.0, (-0.3, 0.5)),
+            (PlanePSF(source; dz = 0.2), 0.2, -1.0:0.1:1.0, (-0.7, 0.3)), (source, 0.0, -0.75:0.1:0.75, (-0.45, 0.45)))
+        table = SplinePSF(psf, across, across, z_range)
+        @test all(extrema(table.z_range) .≈ ends)
+        for z in range(ends...; length = 23)
+            @test table(0.1, 0.2, z) ≈ source(0.1, 0.2, z + dz) rtol = 5.0e-3
+        end
+        @test table(0.1, 0.2, ends[2] + 0.01) == 0
+    end
+    @test SplinePSF(source; lateral_range = 0.8).z_range ≈ source.z_range    # asked for ±1 μm
+    for z_range in (0.6:0.1:0.9, -0.9:0.1:-0.6, -2.0:1.0:2.0)
+        @test_throws r"Fewer than two planes.*from -0.5 to 0.5 μm" SplinePSF(source, across, across, z_range)
+    end
+end
+
+@testset "A table of a dim PSF is not told to rescale" begin
+    # The channel across an x dipole holds 1.5 percent of its light: that is the PSF, not a scale.
+    across = -2.0:0.1:2.0
+    dim = AnalyzerPSF(VectorPSF(1.4, 0.6, DipoleVector(1.0, 0.0, 0.0); grid_size = 32); component = 2)
+    for ranges in ((across, across, -0.3:0.1:0.3), (across, across))
+        logs, _ = Test.collect_test_logs(() -> SplinePSF(dim, ranges...); min_level = Warn)
+        @test !any(log -> occursin("divide each plane", log.message), logs)
+    end
 end
 
 @testset "A 4Pi PSF in single precision stays in it" begin

@@ -137,13 +137,14 @@ function _points_per_axis(::Nothing, psf::AbstractPSF, width)
         "to integrate this PSF; use smaller pixels and sum them" maxlog = 1
     return Int(min(needed, most))
 end
-# With half the points it needs a rule is off by several percent, in the total light too. One
-# point is left alone: it asks for the pixel center, as a stack of pixel values needs.
+# With half the points it needs a rule is off by a percent or more, and by 20 percent for coarser
+# pixels, in the total light too. One point is left alone: it asks for the pixel center, as a stack
+# of pixel values needs.
 function _points_per_axis(sampling::Integer, psf::AbstractPSF, width)
     needed = _points_needed(psf, width)
     1 < sampling <= needed / 2 && !_is_table(psf) && @warn "sampling=$sampling is too few points for pixels " *
-        "$(round(width; sigdigits=3)) μm wide with this PSF: pixel values are off by several " *
-        "percent or more, and so is the light in the image. Omit sampling to choose enough" maxlog = 1
+        "$(round(width; sigdigits=3)) μm wide with this PSF: pixel values are off by a percent or " *
+        "more, and for wider pixels so is the light in the image. Omit sampling to choose enough" maxlog = 1
     return sampling
 end
 _is_table(::AbstractPSF) = false
@@ -173,12 +174,17 @@ end
 _check_table_depth(::AbstractPSF, ::AbstractEmitter, dz=0) = nothing
 
 # Smallest emitter z a PSF can evaluate. Only a VectorPSF whose NA exceeds the sample index
-# has one, the coverslip: its waves past the critical angle decay away from the coverslip,
-# so below it they would grow and make light.
+# has one: its waves past the critical angle decay away from the coverslip, so below it they grow
+# and make light. Labels on the coverslip have depths that scatter around 0, by their size or by the
+# noise of a fit, so depths to λ/30 below it are imaged, 20 nm at 0.6 μm. The right image has the focus
+# of the depth z and the light of the coverslip, `PlanePSF(psf; dz=z)` at 0. Against it, in water and
+# with pixels of 0.1 μm, 95 percent of images of ten labels that scatter by 5 nm are within 0.6 percent
+# of the brightest pixel at NA 1.4 and 1.8 percent at NA 1.49. One emitter at the limit is off by up to 3
+# and 9 percent.
 _lowest_depth(::AbstractPSF) = -Inf
-_lowest_depth(psf::VectorPSF) = _lowest_depth(psf.nₐ, psf.n_medium)
-_lowest_depth(nₐ::Real, n_medium::Real) =
-    nₐ > n_medium && !_same_optics(nₐ, n_medium) ? 0.0 : -Inf
+_lowest_depth(psf::VectorPSF) = _lowest_depth(psf.nₐ, psf.λ, psf.n_medium)
+_lowest_depth(nₐ::Real, λ::Real, n_medium::Real) =
+    nₐ > n_medium && !_same_optics(nₐ, n_medium) ? -Float64(_primal(λ)) / 30 : -Inf
 
 # How fast the light at the edge of the aperture falls with the depth above that coverslip, per
 # micron, and 0 for a PSF that has none.
@@ -186,14 +192,22 @@ _coverslip_decay(::AbstractPSF) = 0.0
 _coverslip_decay(psf::VectorPSF) = isfinite(_lowest_depth(psf)) ?
     4π * sqrt(Float64(psf.nₐ)^2 - Float64(psf.n_medium)^2) / psf.λ : 0.0
 
-# A picometer of allowance: a depth summed to zero may round to just below it.
-const _DEPTH_ROUNDING = 1e-6
 function _check_depth(z, lowest)
-    _primal(z) < lowest - _DEPTH_ROUNDING && throw(ArgumentError(
-        "Emitter z=$z μm is below $lowest μm, which is the coverslip of a VectorPSF whose NA " *
-        "exceeds n_medium. Its waves past the critical angle grow without bound there, and " *
-        "the image would hold more light than was emitted. z is the depth above the " *
-        "coverslip; to move the focal plane, use z_stage"))
+    _primal(z) < lowest && _refuse_depth("Emitter z=$z μm is", "", lowest)
+    return nothing
+end
+_refuse_depth(who, how_deep, lowest) = throw(ArgumentError(
+    "$who more than $(round(-lowest; sigdigits=2)) μm below the coverslip, z = 0$how_deep. This " *
+    "VectorPSF has an NA above n_medium, and its waves past the critical angle grow without bound " *
+    "there: the image would hold more light than was emitted. z is the depth above the coverslip; " *
+    "to move the focal plane, use z_stage"))
+# The same for many emitters, before any is imaged: how many are too deep, and how deep.
+function _check_depths(psf::AbstractPSF, emitters)
+    lowest = _lowest_depth(psf)
+    isfinite(lowest) && length(emitters) > 1 || return nothing
+    depths = [_primal(e.z) for e in emitters if has_z_coordinate(e) && _primal(e.z) < lowest]
+    isempty(depths) || _refuse_depth("$(length(depths)) of $(length(emitters)) emitters are",
+        ", the deepest at z=$(minimum(depths)) μm", lowest)
     return nothing
 end
 

@@ -71,14 +71,16 @@ SplinePSF(psf::AbstractPSF;
 - `order`: Interpolation order (default: 3 for cubic B-splines)
 - `lateral_range`: Half-width of lateral (xy) sampling range in microns
 - `axial_range`: Half-width of axial (z) sampling range in microns. A `VectorPSF` whose NA exceeds
-  `n_medium` has no image below the coverslip: emitters there are outside its table, and dark. When you
-  give the z range yourself, start it three steps below 0: the two or three samples just below the
-  coverslip are kept, and make the table accurate just above it. The light past the critical angle falls with depth, fastest for a
-  high NA over a low `n_medium`; a warning names the axial step it needs
+  `n_medium` has no image more than λ/30 below the coverslip: emitters there are outside its table, and
+  dark. When you give the z range yourself, start it at 0 or below: the table holds the two or three samples
+  just below the coverslip that make it accurate there, or more where λ/30 takes more steps, and none
+  deeper. The light past the critical angle falls with depth, fastest for a high NA over a low `n_medium`; a
+  warning names the axial step it needs
 - `lateral_step`: Step size in microns for lateral sampling
 - `axial_step`: Step size in microns for axial sampling: 0.1 by default, and λ/(16n) for a `FourPiPSF`
   in a sample of index n, whose fringes repeat every λ/(2n). A table of a `FourPiPSF` with a step above λ/(8n) warns.
-  A table made from another table takes the step of that table where it is finer than 0.1
+  A table made from another table takes the step of that table where it is finer than 0.1, and keeps the
+  planes within the depths of that table
 
 ## Key Features
 

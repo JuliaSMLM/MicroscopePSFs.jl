@@ -76,8 +76,7 @@ The PSFs are checked over this range:
 A wavelength or a Gaussian σ outside its range warns: a length given in nanometers falls there. A PSF
 scales with its lengths, so an image is also right in nanometers or millimeters when every length is in
 that unit: wavelength or σ, pixel edges, emitter positions, and the ranges and samples of a table, which
-are density per unit of area. A depth counts as on the coverslip to 10⁻⁶ of the unit below it: 1 pm in
-micrometers, 1 nm in millimeters.
+are density per unit of area.
 
 Inside the ranges, every PSF gives finite, non-negative intensities for `Float32`, `Float64` and
 integer inputs and any mix of them.
@@ -109,7 +108,7 @@ grows quickly beyond, and the image stops resembling a PSF at a few times the li
 For a `VectorPSF`, z is the emitter's depth above the coverslip, not a defocus. When the
 numerical aperture exceeds the sample's refractive index (`n_medium`), the pupil carries
 evanescent waves, which decay above the coverslip and would grow without bound below it, making
-light. Such a PSF refuses depths below 0; to focus elsewhere, set `z_stage`, or use a `PlanePSF`,
+light. Such a PSF refuses depths more than λ/30 below 0; to focus elsewhere, set `z_stage`, or use a `PlanePSF`,
 whose `dz` moves the focus and leaves the depth. A `FourPiPSF` refuses such arms, since its mirrored arm sees the
 negative depth.
 

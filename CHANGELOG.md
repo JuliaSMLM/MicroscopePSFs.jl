@@ -36,14 +36,15 @@ Comparisons are with 0.5.7, at NA 1.4 and wavelength 0.6 μm.
 - `PlanePSF(psf; dz)` of a `VectorPSF` whose NA exceeds `n_medium` keeps the light of the emitter's own depth. `dz`
   moved the emitter in depth as well, which changed the light past the critical angle: in water, a plane shifted by
   0.4 μm held 21 percent too little light for an emitter 0.05 μm above the coverslip. A depth fitted there with
-  it and an unshifted plane came out 20 to 80 nm too deep, depending on the focus and the background. Code that used
-  `dz` to count z from another depth should add that depth to the z of the emitter instead.
+  it and an unshifted plane was off by up to about 80 nm, depending on the focus and the background. Code that used
+  `dz` to count z from another depth should add that depth to the z of the emitter instead. A saved `PlanePSF` of
+  such a PSF changes in the same way.
 - `SplinePSF(psf)` of a `FourPiPSF` takes 8 planes to a fringe, an axial step of λ/(16n), where it took 0.1 μm: about
   two to a fringe, off for NA 1.2 and index 1.518 by up to 40 percent of the peak at 532 nm and 11 percent at 680 nm.
   Such a table is larger. The default step of a table made from a table is that of its source where it is finer than
   0.1 μm.
-- A table made from a table of a `VectorPSF` whose NA exceeds `n_medium` starts where that table does. Planes below the
-  coverslip were added as zeros: images just above it were off by up to 13 percent, and there was light below it.
+- A table made from a table starts and ends where that table does. Planes beyond it were added as zeros: images were
+  off by up to 13 percent just above a coverslip and 4 percent near another end, and there was light outside.
 - **Make saved tables again** if they are of a `FourPiPSF` with an axial step above λ/(8n), of a `VectorPSF` whose NA
   exceeds `n_medium`, or of a `PlanePSF` of one. A table saved by an earlier version keeps its samples, right or wrong,
   and does not know its optics, so a shift of it gives no warning. If such a file warns that its planes do not integrate
@@ -56,10 +57,11 @@ Comparisons are with 0.5.7, at NA 1.4 and wavelength 0.6 μm.
 
 Refused, where the image was not that of the inputs:
 
-- `VectorPSF` with NA above `n_medium` at depths below the coverslip (z < 0), where images held more light than was
-  emitted: move the focal plane with `z_stage`. A `SplinePSF` made from one is zero there, also where its z range
-  goes below, and keeps at most three samples below the coverslip. A `PlanePSF` of one refuses the same depths,
-  whatever its `dz`.
+- `VectorPSF` with NA above `n_medium` at depths more than λ/30 below the coverslip (z = 0), 20 nm at 0.6 μm, where
+  images held more light than was emitted: move the focal plane with `z_stage`. The error says how many emitters are
+  too deep, and how deep. A `SplinePSF` made from one is zero there, also where its z range goes below. If the range
+  starts at 0 or below, the table holds two or three samples below the coverslip, or more where its axial step is
+  under 10 nm. A `PlanePSF` of one refuses the same depths, whatever its `dz`.
 - `ScalarPSF` with a pupil, and `VectorPSF` with a base pupil, made for another NA or wavelength. A pupil made for
   another index takes the index of the `ScalarPSF`, where its own set the defocus.
 - `ScalarPSF` and `VectorPSF` with a pupil and Zernike coefficients that give another pupil; the coefficients were

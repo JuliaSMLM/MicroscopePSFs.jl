@@ -43,6 +43,7 @@ function integrate_pixels(
 )
     # Return zeros if no emitters
     isempty(emitters) && return zeros(Float64, length(pixel_edges_y)-1, length(pixel_edges_x)-1)
+    _check_depths(psf, emitters)
     
     # Determine result type from first emitter (promotion will happen automatically)
     T = _photon_result_type(typeof(emitters[1].photons))
@@ -160,6 +161,7 @@ function integrate_pixels_amplitude(
     threaded::Bool=true
 )
     _check_amplitude_integration(psf, support)
+    _check_depths(psf, emitters)
     T = isempty(emitters) ? Complex{Float64} :
         Complex{_photon_result_type(typeof(first(emitters).photons))}
     result = zeros(T, length(pixel_edges_y) - 1, length(pixel_edges_x) - 1,

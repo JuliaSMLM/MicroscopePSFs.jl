@@ -156,19 +156,28 @@ function _table_3d(psf_stack, x_range, y_range, z_range, order, lowest=-Inf, cov
         grid_copy, order, _least(grid_copy), coverslip)
 end
 
-# The first plane to sample when plane i is the first that is imaged. A cubic spline is off by 1 to 2
-# percent of the peak within 1.5 steps of its first plane, so the table starts two planes below the
-# coverslip. The light past the critical angle grows there, by exp(decay) per step, and more than
-# exp(2) would pull the spline off above the coverslip too: such a table starts at the coverslip.
-function _first_plane(psf, z_range, i, lowest)
+# The first plane to sample when plane i is the first at or above the coverslip, `glass`. A cubic
+# spline is off by 1 to 2 percent of the peak within 1.5 steps of its first plane, so the table starts
+# two planes below the coverslip, and no higher than `lowest`, the lowest depth it images. The light
+# past the critical angle grows there, by exp(decay) per step, and more than exp(2) would pull the
+# spline off above the coverslip too: such a table starts at the coverslip.
+function _first_plane(psf, z_range, i, glass, lowest)
     rate = _coverslip_decay(psf)
     decay = rate * abs(Float64(step(z_range)))
-    decay > 1.8 && z_range[i] - lowest < step(z_range) && @warn "The light past the critical " *
+    decay > 1.8 && z_range[i] - glass < step(z_range) && @warn "The light past the critical " *
         "angle falls by a factor of $(round(exp(decay); sigdigits=2)) per axial step of this " *
-        "table, and images just above the coverslip may be off by several percent. Use an " *
-        "axial step of at most $(floor(1.4 / rate; sigdigits=2)) μm"
-    below = z_range[i] > lowest + _DEPTH_ROUNDING ? i - 1 : i    # the coverslip may lie between two
-    return max(1, decay < 2 ? below - 2 : below)
+        "table, and images just above the coverslip may be off by several percent" *
+        (decay < 2 ? "" : ", and emitters below it are dark") * ". Use an axial step of at most $(floor(1.4 / rate; sigdigits=2)) μm"
+    below = z_range[i] > glass + _DEPTH_ROUNDING ? i - 1 : i    # the coverslip may lie between two
+    return max(1, decay < 2 ? min(below - 2, searchsortedlast(z_range, lowest)) : below)
+end
+
+# A z range that reaches down to the coverslip, with the planes below it that `_first_plane` chooses
+# from. Without them half of the labels on the coverslip, whose depths scatter around 0, would be dark.
+function _from_below(z_range, glass, lowest)
+    first(z_range) <= glass + _DEPTH_ROUNDING && last(z_range) >= glass && length(z_range) > 1 || return z_range
+    more = 2 + ceil(Int, (glass - lowest) / step(z_range))
+    return range(first(z_range) - more * step(z_range); step = step(z_range), length = length(z_range) + more)
 end
 
 # Period along z of the finest fringes of a PSF, in μm. A cubic table with 8 planes to a period is
@@ -194,21 +203,24 @@ end
 _table_step(::AbstractPSF) = Inf
 _table_step(psf::SplinePSF) = Float64(step(psf.z_range))
 
+# A plane, or the coverslip, may be off by a picometer: a depth summed to zero rounds to beside it.
+const _DEPTH_ROUNDING = 1e-6
+
 # z of the coverslip a PSF images from, or -Inf where the depth of an emitter does not set how much
 # of its light is collected.
-_coverslip(psf::AbstractPSF) = Float64(_lowest_depth(psf))
+_coverslip(psf::AbstractPSF) = isfinite(_lowest_depth(psf)) ? 0.0 : -Inf
 _coverslip(psf::SplinePSF) = Float64(psf.coverslip)
 
-# What to sample for a table, the lowest depth it images and the lowest it may sample. A table that
-# has a coverslip is dark below it, where it may hold samples: it lends those to a table made from it,
-# which starts where they end.
-_table_source(psf::AbstractPSF) = psf, Float64(_lowest_depth(psf)), -Inf
+# What to sample for a table, the lowest depth it images, and the lowest and highest it may sample. A
+# table that has a coverslip is dark below it, where it may hold samples: it lends those to a table
+# made from it. Such a table starts and ends where the samples do.
+_table_source(psf::AbstractPSF) = psf, Float64(_lowest_depth(psf)), -Inf, Inf
 function _table_source(psf::SplinePSF)
-    supports_3d(psf) && isfinite(psf.coverslip) || return psf, -Inf, -Inf
+    supports_3d(psf) || return psf, -Inf, -Inf, Inf
     bottom = first(psf.z_range)
     whole = typeof(psf)(psf.spline, psf.x_range, psf.y_range, psf.z_range, psf.x_min, psf.x_max,
         psf.y_min, psf.y_max, bottom, psf.z_max, psf.original_grid, psf.interp_order)
-    return whole, max(psf.z_min, Float64(psf.coverslip)), bottom
+    return whole, psf.z_min, bottom, psf.z_max
 end
 
 # --- Core constructors for 2D PSFs ---
@@ -245,6 +257,10 @@ function SplinePSF(psf_stack::AbstractArray{<:Real,2},
                   y_range::AbstractRange;
                   order::Integer=3)
     _warn_stack_scale(psf_stack, x_range, y_range)
+    return _table_2d(psf_stack, x_range, y_range, order)
+end
+
+function _table_2d(psf_stack, x_range, y_range, order)
     # Convert ranges to StepRangeLen{Float64}
     x_range_f64 = convert(StepRangeLen{Float64}, x_range)
     y_range_f64 = convert(StepRangeLen{Float64}, y_range)
@@ -296,10 +312,11 @@ Create a 3D SplinePSF by sampling an existing PSF on a regular grid.
 # Returns
 - `SplinePSF`: A spline interpolation of the sampled PSF
 
-The table is zero outside its ranges, and below the coverslip for a `VectorPSF` whose NA exceeds
-`n_medium`. Start the z range of such a table three steps below 0: the two or three samples just below
-the coverslip are kept, and make it accurate just above. A plane that holds less than 90 percent of its
-light warns; widen `x_range` and `y_range`.
+The table is zero outside its ranges, and more than λ/30 (20 nm at 0.6 μm) below the coverslip for a
+`VectorPSF` whose NA exceeds `n_medium`. Start the z range of such a table at 0 or below: it holds the
+two or three samples just below the coverslip that make it accurate there, or more where λ/30 takes
+more steps, and none deeper. A table made from another table keeps the planes within the depths of
+that one. A plane that holds less than 90 percent of its light warns; widen `x_range` and `y_range`.
 
 # Example
 ```julia
@@ -315,21 +332,23 @@ function SplinePSF(psf::AbstractPSF,
                   y_range::AbstractRange,
                   z_range::AbstractRange;
                   order::Integer=3)
-    source, lowest, bottom = _table_source(psf)
-    imaged = findall(>=(lowest - _DEPTH_ROUNDING), z_range)
+    source, lowest, bottom, top = _table_source(psf)
+    glass = max(lowest, _coverslip(psf))
+    z_range = _from_below(z_range, _coverslip(psf), lowest)
+    held(z) = bottom - _DEPTH_ROUNDING <= z <= top + _DEPTH_ROUNDING
+    count(held, z_range) < min(2, length(z_range)) && throw(ArgumentError("Fewer than two planes of " *
+        "the z range $z_range μm are within the table to sample, which has planes from $bottom to $top μm"))
+    imaged = findall(z -> held(z) && z >= glass - _DEPTH_ROUNDING, z_range)
     isempty(imaged) && throw(ArgumentError("The z range ends at $(last(z_range)) μm, below " *
-        "$lowest μm, " * (lowest > _coverslip(psf) ? "where the table to sample begins" :
-        "the coverslip of a VectorPSF whose NA exceeds n_medium. z is the depth above the coverslip")))
-    start = max(_first_plane(psf, z_range, first(imaged), lowest),
+        "$glass μm, the coverslip of a VectorPSF whose NA exceeds n_medium. z is the depth above " *
+        "the coverslip"))
+    start = max(_first_plane(psf, z_range, first(imaged), glass, lowest),
         findfirst(>=(bottom - _DEPTH_ROUNDING), z_range))
-    z_range, imaged = z_range[start:end], imaged .- (start - 1)
+    z_range, imaged = z_range[start:last(imaged)], imaged .- (start - 1)
     _warn_coarse_fringes(psf, z_range)
     psf_stack = _sample_psf_3d(source, x_range, y_range, z_range)
-    stack = view(psf_stack, :, :, imaged)
-    _warn_dropped_light(psf, stack, x_range, y_range, z_range[imaged])
-    _warn_stack_scale(stack, x_range, y_range)
-    return _table_3d(psf_stack, x_range, y_range, z_range, order, lowest - _DEPTH_ROUNDING,
-        _coverslip(psf))
+    _warn_dropped_light(psf, view(psf_stack, :, :, imaged), x_range, y_range, z_range[imaged])
+    return _table_3d(psf_stack, x_range, y_range, z_range, order, lowest, _coverslip(psf))
 end
 
 """
@@ -360,8 +379,7 @@ function SplinePSF(psf::AbstractPSF,
     psf_stack = _sample_psf_2d(psf, x_range, y_range)
     _warn_dropped_light(psf, psf_stack, x_range, y_range, 0.0:0.0)
     
-    # Create the SplinePSF using the array constructor
-    return SplinePSF(psf_stack, x_range, y_range; order=order)
+    return _table_2d(psf_stack, x_range, y_range, order)
 end
 
 # --- Convenience constructor with auto-ranges ---
@@ -380,7 +398,8 @@ Create a SplinePSF with automatically calculated sampling ranges.
 - `psf`: Source PSF to sample
 - `lateral_range`: Half-width of lateral (xy) sampling range in microns
 - `axial_range`: Half-width of axial (z) sampling range in microns. A `VectorPSF` whose NA exceeds
-  `n_medium` has no image below the coverslip: emitters there are outside its table, and dark
+  `n_medium` has no image more than λ/30 below the coverslip: emitters there are outside its table,
+  and dark
 - `lateral_step`: Step size in microns for lateral (xy) sampling (default: 0.05µm = 50nm)
 - `axial_step`: Step size in microns for axial (z) sampling (default: 0.1µm = 100nm; for a
   `FourPiPSF`, whose fringes are finer, λ/(16n) with n the index of the sample; for a table, its

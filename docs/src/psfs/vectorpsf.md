@@ -61,10 +61,15 @@ and spline sampling ranges may extend beyond the field.
 ## Depth and the coverslip
 
 `z` is the emitter's depth above the coverslip. When the NA exceeds `n_medium`, as for an oil objective
-and a watery sample, z must not be negative: the light past the critical angle decays away from
-the coverslip and would grow below it. The PSF integrates to 1 over the plane at z = 0 and to less
-above it. To image an emitter in focus or on either side of focus, keep its depth and set
-`z_stage`:
+and a watery sample, the light past the critical angle decays away from the coverslip and would grow
+without bound below it. Labels on the coverslip and fitted depths scatter around 0, so depths to λ/30
+below it are imaged, 20 nm at 0.6 μm. An emitter there gets a little more light than one on the coverslip.
+In water, with pixels of 0.1 μm, 95 percent of the images of ten labels that scatter by 5 nm are within 0.6
+percent of the brightest pixel at NA 1.4, and 1.8 percent at NA 1.49. One emitter at the limit is off by up
+to 3 and 9 percent. Deeper emitters are refused, and the error says how many there are and how deep.
+
+The PSF integrates to 1 over the plane at z = 0 and to less above it. To image an emitter in focus or on
+either side of focus, keep its depth and set `z_stage`:
 
 ```julia
 # An emitter 1 μm deep, with the focal plane near it

@@ -104,8 +104,8 @@ using Logging: Warn
         for dz in (-0.4, 0.4)
             plane = PlanePSF(p; dz)
             @test isfinite(plane(0.0, 0.0, 0.0))
-            @test_throws r"z=-0.1 μm is below 0.0 μm" plane(0.0, 0.0, -0.1)
-            @test_throws r"below 0.0 μm" integrate_pixels(
+            @test_throws r"z=-0.1 μm is more than 0.02 μm below the coverslip" plane(0.0, 0.0, -0.1)
+            @test_throws r"below the coverslip" integrate_pixels(
                 plane, [0.0, 0.1], [0.0, 0.1], Emitter3D(0.0, 0.0, -0.1, 1.0))
         end
         # A focus shift the pupil grid cannot resolve warns, as a depth does.

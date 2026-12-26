@@ -166,7 +166,8 @@ struct RampPSF <: MicroscopePSFs.Abstract2DPSF{Float64} end
         for psf in [table(3); pupils]
             expected = [psf(a, b, c) for b in y, a in x, c in z]
             made = @test_logs min_level = Base.CoreLogging.Error SplinePSF(psf, x, y, z)
-            @test off(expected, made.original_grid) < 1.0e-13
+            # A table that starts at the coverslip holds planes below it too.
+            @test off(expected, made.original_grid[:, :, (end - 3):end]) < 1.0e-13
             @test off(expected[:, :, 1], SplinePSF(psf, x, y).original_grid) < 1.0e-13
         end
     end

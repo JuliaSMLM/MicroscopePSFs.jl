@@ -64,8 +64,8 @@ the splitter. For a `VectorPSF` whose NA exceeds `n_medium`, the depth z above
 the coverslip sets how much light past the critical angle is collected, so
 focus and depth are two things. There `PlanePSF(p; dz)` turns the phase of the
 waves that travel in the sample by `dz`, and leaves the waves past the critical
-angle as they are at depth z. Depths below the coverslip are refused whatever
-the `dz`. A `VectorPSF` with another `z_stage` also keeps the light; it focuses
+angle as they are at depth z. Depths more than λ/30 below the coverslip are
+refused whatever the `dz`. A `VectorPSF` with another `z_stage` also keeps the light; it focuses
 by a phase in the immersion medium instead.
 
 A container's `z_offset`, and a `PlanePSF` of a spline table, move the emitter in

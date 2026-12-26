@@ -257,7 +257,7 @@ end
                 pupil_at(psf, z) : [pupil_at(psf, z)])
             @test light(0.0) ≈ 1
             @test light(0.5) < light(0.2) < 1
-            @test_throws r"below 0.0 μm.*z_stage" psf(0.0, 0.0, -0.1)
+            @test_throws r"below the coverslip, z = 0.*z_stage" psf(0.0, 0.0, -0.1)
             @test_throws ArgumentError pupil_at(psf, -0.1)
             @test_throws ArgumentError dipole_fields(psf, 0.0, 0.0, -0.1)
             for threaded in (false, true)
@@ -269,7 +269,7 @@ end
             plane = PlanePSF(psf; dz = -0.4)
             @test isfinite(plane(0.0, 0.0, 0.1))
             @test_throws ArgumentError plane(0.0, 0.0, -0.1)
-            @test_throws r"below 0.0 μm" integrate_pixels(
+            @test_throws r"below the coverslip" integrate_pixels(
                 plane, camera, Emitter3D(0.2, 0.2, -0.1, 1.0)
             )
             @test isfinite(psf(0.0, 0.0, 0.1 + 0.2 - 0.3 - 1.0e-16))
