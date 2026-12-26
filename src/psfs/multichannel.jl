@@ -73,6 +73,8 @@ _has_exact_pixels(p::PlanePSF, z::Real) = _has_exact_pixels(p.psf, z + p.dz)
 _exact_pixels!(result, p::PlanePSF, edges_x, edges_y, x₀, y₀, z::Real) =
     _exact_pixels!(result, p.psf, edges_x, edges_y, x₀, y₀, z + p.dz)
 _lowest_depth(p::PlanePSF) = _lowest_depth(p.psf)
+_check_table_depth(p::PlanePSF, emitter::AbstractEmitter, dz=0) =    # a plane needs a z
+    has_z_coordinate(emitter) ? _check_table_depth(p.psf, emitter, dz + p.dz) : nothing
 _coverslip_decay(p::PlanePSF) = _coverslip_decay(p.psf)
 function _table_source(p::PlanePSF)
     _is_table(p) || return p, Float64(_lowest_depth(p)), -Inf
@@ -273,9 +275,12 @@ function dipole_fields(p::FourPiPSF, x::Real, y::Real, z::Real)
     z = _float_coordinate(z)
     Et = dipole_fields(p.top, x, y, z)
     Eb = dipole_fields(p.bottom, x, y, -z)
-    s = _mirror_signs(p.bottom)
-    return [(a .+ cis(p.phase) .* sign .* b) ./ sqrt(2) for (a, b, sign) in zip(Et, Eb, s)]
+    return _interfere(p, Et, Eb)
 end
+# The root has the type of the PSF, so that one in single precision stays in it.
+_interfere(p::FourPiPSF, Et, Eb) =
+    [(a .+ cis(p.phase) .* sign .* b) ./ sqrt(oftype(p.phase, 2)) for (a, b, sign) in
+        zip(Et, Eb, _mirror_signs(p.bottom))]
 (p::FourPiPSF)(x::Real, y::Real, z::Real) =
     sum(sum(abs2, E) for E in dipole_fields(p, x, y, z))
 amplitude(p::FourPiPSF, x::Real, y::Real, z::Real) =
@@ -308,8 +313,7 @@ function _dipole_field_grids(p::FourPiPSF, xs, ys, z::Real)
     z = _float_coordinate(z)
     Et = _dipole_field_grids(p.top, xs, ys, z)
     Eb = _dipole_field_grids(p.bottom, xs, ys, -z)
-    s = _mirror_signs(p.bottom)
-    return [(a .+ cis(p.phase) .* sign .* b) ./ sqrt(2) for (a, b, sign) in zip(Et, Eb, s)]
+    return _interfere(p, Et, Eb)
 end
 
 const _FieldPSF = Union{ScalarPSF,VectorPSF,AnalyzerPSF,FourPiPSF}

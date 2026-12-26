@@ -170,3 +170,60 @@ end
     coeffs.phase[[4, 6, 7]] = [0.1, 0.5, -0.3]
     @test first.(MicroscopePSFs.Zernike.significant_terms(coeffs))[2:end] == [6, 7, 4]
 end
+
+@testset "A plane of a table warns where it is dark" begin
+    across, edges = -0.8:0.1:0.8, -0.2:0.1:0.2
+    table = SplinePSF(ScalarPSF(1.2, 0.6, 1.33; grid_size = 24), across, across, -0.3:0.1:0.3)
+    at(z) = Emitter3D(0.0, 0.0, z, 1.0)
+    dark = r"z=0.2 in a plane shifted by 0\.(2|19999\d*) μm is outside SplinePSF z range \[-0.3, 0.3\]"
+    for plane in (PlanePSF(table; dz = 0.2), PlanePSF(PlanePSF(table; dz = 0.3); dz = -0.1))
+        @test iszero(@test_logs (:warn, dark) integrate_pixels(plane, edges, edges, at(0.2)))
+        @test iszero(@test_logs (:warn, dark) integrate_pixels(plane, IdealCamera(collect(edges), collect(edges)), [at(0.2), at(0.21)]))
+        @test iszero(@test_logs (:warn, dark) MicroscopePSFs.integrate_pixels_amplitude(plane, edges, edges, at(0.2)))
+        # To the end of the table, which the shift reaches at 0.1, and at no position there is nothing to say.
+        @test sum(@test_logs min_level = Warn integrate_pixels(plane, edges, edges, at(0.1))) > 0
+        @test all(isnan, @test_logs min_level = Warn integrate_pixels(plane, edges, edges, at(NaN)))
+    end
+    @test_logs (:warn, r"z=0.4 is outside SplinePSF z range") (:warn, dark) for (psf, z) in
+            ((table, 0.4), (PlanePSF(table; dz = 0.2), 0.2), (table, 0.5))
+        @test iszero(integrate_pixels(psf, edges, edges, at(z)))
+    end
+end
+
+@testset "A table made from a table is dark below the coverslip" begin
+    across, lens = -0.8:0.1:0.8, VectorPSF(1.4, 0.6; grid_size = 32)
+    quiet(f) = Base.CoreLogging.with_logger(f, Base.CoreLogging.NullLogger())
+    for start in (0.0, 0.1), dz in (0.0, 0.2), below in (0, 1, 4)
+        table = SplinePSF(lens, across, across, start:0.1:0.6)
+        source = iszero(dz) ? table : quiet(() -> PlanePSF(table; dz))
+        # The same planes and `below` more of them, under the first of the source.
+        second = SplinePSF(source, across, across, range(start - 0.1below, 0.6; step = 0.1) .- dz)
+        for z in start .+ (0.0, 0.05, 0.15, 0.4)
+            @test second(0.1, 0.2, z - dz) ≈ table(0.1, 0.2, z) rtol = 1.0e-9
+        end
+        @test second(0.1, 0.2, start - dz - 0.05) == 0
+        @test_throws r"below .* μm, (the coverslip|where the table to sample begins)" SplinePSF(
+            source, across, across, (-0.5:0.1:-0.1) .- dz)
+    end
+    # Two samples below the coverslip are kept, or three where no plane lies on it.
+    @test first(SplinePSF(lens, across, across, -0.6:0.1:0.4).z_range) ≈ -0.2
+    @test first(SplinePSF(lens, across, across, -0.65:0.1:0.35).z_range) ≈ -0.25
+end
+
+@testset "A 4Pi PSF in single precision stays in it" begin
+    dipole(z) = DipoleVector(0.6f0, 0.0f0, z)
+    glass = (n_medium = 1.518f0, n_coverslip = 1.518f0, n_immersion = 1.518f0, grid_size = 24)
+    single = FourPiPSF(ScalarPSF(1.2f0, 0.6f0, 1.33f0; grid_size = 24), ScalarPSF(1.2f0, 0.6f0, 1.33f0; grid_size = 24); phase = 0.7f0)
+    fixed = FourPiPSF(VectorPSF(1.2f0, 0.6f0, dipole(0.8f0); glass...), VectorPSF(1.2f0, 0.6f0, dipole(-0.8f0); glass...); phase = 0.7f0)
+    rotating = FourPiPSF(VectorPSF(1.2f0, 0.6f0; glass...), VectorPSF(1.2f0, 0.6f0; glass...); phase = 0.7f0)
+    edges = -0.3f0:0.1f0:0.3f0
+    for psf in (single, fixed, rotating, AnalyzerPSF(rotating; component = 1), PlanePSF(single; dz = 0.1f0))
+        @test psf(0.1f0, 0.2f0, 0.3f0) isa Float32
+        @test eltype(first(MicroscopePSFs.dipole_fields(psf, 0.1f0, 0.2f0, 0.3f0))) == ComplexF32
+        @test eltype(integrate_pixels(psf, edges, edges, Emitter3D(0.0f0, 0.0f0, 0.1f0, 100.0f0))) == Float32
+    end
+    @test amplitude(single, 0.1f0, 0.2f0, 0.3f0) isa ComplexF32
+    @test eltype(amplitude(fixed, 0.1f0, 0.2f0, 0.3f0)) == ComplexF32
+    arm = ScalarPSF(Float64(1.2f0), Float64(0.6f0), Float64(1.33f0); grid_size = 24)
+    @test single(0.1f0, 0.2f0, 0.3f0) ≈ FourPiPSF(arm, arm; phase = Float64(0.7f0))(Float64(0.1f0), Float64(0.2f0), Float64(0.3f0)) rtol = 1.0e-4
+end

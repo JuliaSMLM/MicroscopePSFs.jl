@@ -133,8 +133,8 @@ Gaussian pixel integration uses exact erf differences for any `sampling`,
 including explicit pixel edges and multiple emitters. Values are photon counts:
 the PSF integral times `emitter.photons`.
 
-Rendering a finite emitter z outside a 3D spline's sampled z range warns once
-and returns a zero image.
+Rendering a finite emitter z outside a 3D spline's sampled z range, also as a
+`PlanePSF` of the spline shifts it, warns once and returns a zero image.
 
 ### PSF with Aberrations
 

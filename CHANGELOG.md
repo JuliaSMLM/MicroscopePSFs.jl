@@ -30,7 +30,7 @@ Comparisons are with 0.5.7, at NA 1.4 and wavelength 0.6 μm.
 - A `SplinePSF` of non-negative samples is cut off at zero where its interpolation dips below, and so are the
   pixels of its images. One with negative samples, such as a measured stack with its background subtracted, is
   interpolated as given, as before.
-- PSFs with all parameters and coordinates in `Float32` return `Float32`, but for a `FourPiPSF`.
+- PSFs with all parameters and coordinates in `Float32` return `Float32`.
 - Derivatives with ForwardDiff on the end of a table, and the second derivative at the center of an `AiryPSF`, are
   right. Some were 0.
 - `PlanePSF(psf; dz)` of a `VectorPSF` whose NA exceeds `n_medium` keeps the light of the emitter's own depth. `dz`
@@ -42,6 +42,8 @@ Comparisons are with 0.5.7, at NA 1.4 and wavelength 0.6 μm.
   two to a fringe, off for NA 1.2 and index 1.518 by up to 40 percent of the peak at 532 nm and 11 percent at 680 nm.
   Such a table is larger. The default step of a table made from a table is that of its source where it is finer than
   0.1 μm.
+- A table made from a table of a `VectorPSF` whose NA exceeds `n_medium` starts where that table does. Planes below the
+  coverslip were added as zeros: images just above it were off by up to 13 percent, and there was light below it.
 - **Make saved tables again** if they are of a `FourPiPSF` with an axial step above λ/(8n), of a `VectorPSF` whose NA
   exceeds `n_medium`, or of a `PlanePSF` of one. A table saved by an earlier version keeps its samples, right or wrong,
   and does not know its optics, so a shift of it gives no warning. If such a file warns that its planes do not integrate
@@ -71,8 +73,8 @@ New warnings:
 
 - `ScalarPSF` and `VectorPSF` beyond the defocus their pupil grid resolves.
 - `SplinePSF`: a table that holds less than 90 percent of a plane's light, a stack that does not integrate to
-  about 1, an emitter outside the depths it images, and an axial step too long for the light past the critical
-  angle, which falls fastest for a high NA over a low `n_medium`.
+  about 1, an emitter outside the depths it images, also through a `PlanePSF` of the table, and an axial step too
+  long for the light past the critical angle, which falls fastest for a high NA over a low `n_medium`.
 - A `z_offset` of a `MultiChannelPSF` on a `VectorPSF` whose NA exceeds `n_medium`, and either kind of shift on a table
   that this version makes from one: these still move the emitter in depth. Use `PlanePSF(psf; dz)`, or a table made
   from it, as the channel.

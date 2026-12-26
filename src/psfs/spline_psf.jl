@@ -199,15 +199,16 @@ _table_step(psf::SplinePSF) = Float64(step(psf.z_range))
 _coverslip(psf::AbstractPSF) = Float64(_lowest_depth(psf))
 _coverslip(psf::SplinePSF) = Float64(psf.coverslip)
 
-# What to sample for a table, the lowest depth it images and the lowest it may sample. A table
-# with samples below its coverslip lends them to a table made from it, where it is dark itself.
+# What to sample for a table, the lowest depth it images and the lowest it may sample. A table that
+# has a coverslip is dark below it, where it may hold samples: it lends those to a table made from it,
+# which starts where they end.
 _table_source(psf::AbstractPSF) = psf, Float64(_lowest_depth(psf)), -Inf
 function _table_source(psf::SplinePSF)
-    supports_3d(psf) && psf.z_min > first(psf.z_range) || return psf, -Inf, -Inf
+    supports_3d(psf) && isfinite(psf.coverslip) || return psf, -Inf, -Inf
     bottom = first(psf.z_range)
     whole = typeof(psf)(psf.spline, psf.x_range, psf.y_range, psf.z_range, psf.x_min, psf.x_max,
         psf.y_min, psf.y_max, bottom, psf.z_max, psf.original_grid, psf.interp_order)
-    return whole, psf.z_min + _DEPTH_ROUNDING, bottom
+    return whole, max(psf.z_min, Float64(psf.coverslip)), bottom
 end
 
 # --- Core constructors for 2D PSFs ---
@@ -296,9 +297,9 @@ Create a 3D SplinePSF by sampling an existing PSF on a regular grid.
 - `SplinePSF`: A spline interpolation of the sampled PSF
 
 The table is zero outside its ranges, and below the coverslip for a `VectorPSF` whose NA exceeds
-`n_medium`. Start the z range of such a table at least two steps below 0: two samples there are kept,
-and make it accurate just above the coverslip. A plane that holds less than 90 percent of its light warns; widen `x_range`
-and `y_range`.
+`n_medium`. Start the z range of such a table three steps below 0: the two or three samples just below
+the coverslip are kept, and make it accurate just above. A plane that holds less than 90 percent of its
+light warns; widen `x_range` and `y_range`.
 
 # Example
 ```julia
@@ -317,8 +318,8 @@ function SplinePSF(psf::AbstractPSF,
     source, lowest, bottom = _table_source(psf)
     imaged = findall(>=(lowest - _DEPTH_ROUNDING), z_range)
     isempty(imaged) && throw(ArgumentError("The z range ends at $(last(z_range)) μm, below " *
-        "$lowest μm, the coverslip of a VectorPSF whose NA exceeds n_medium. z is the depth " *
-        "above the coverslip"))
+        "$lowest μm, " * (lowest > _coverslip(psf) ? "where the table to sample begins" :
+        "the coverslip of a VectorPSF whose NA exceeds n_medium. z is the depth above the coverslip")))
     start = max(_first_plane(psf, z_range, first(imaged), lowest),
         findfirst(>=(bottom - _DEPTH_ROUNDING), z_range))
     z_range, imaged = z_range[start:end], imaged .- (start - 1)
@@ -801,30 +802,16 @@ end
 
 # --- Integration methods for pixel calculation ---
 
-function integrate_pixels!(
-        result::AbstractMatrix{T},
-        psf::SplinePSF,
-        pixel_edges_x::AbstractVector,
-        pixel_edges_y::AbstractVector,
-        emitter::AbstractEmitter;
-        sampling::Union{Nothing,Integer}=nothing,
-        threaded::Bool = true
-    ) where {T <: Real}
-    if supports_3d(psf)
-        z, taken = has_z_coordinate(emitter) ? (emitter.z, "") : (0.0, ", taken for an emitter without z,")
-        if isfinite(z) && _off_table(z, psf.z_min, psf.z_max)
-            message = "Emitter z=$z$taken is outside SplinePSF z range " *
-                "[$(psf.z_min), $(psf.z_max)]; returning zero photon counts"
-            @warn message _id = (:dark_table, taken) maxlog = 1
-        end
-    end
-    return invoke(
-        integrate_pixels!,
-        Tuple{
-            AbstractMatrix{T}, AbstractPSF, AbstractVector, AbstractVector, AbstractEmitter,
-        },
-        result, psf, pixel_edges_x, pixel_edges_y, emitter; sampling, threaded
-    )
+function _check_table_depth(psf::SplinePSF, emitter::AbstractEmitter, dz=0)
+    supports_3d(psf) || return nothing
+    z = has_z_coordinate(emitter) ? emitter.z : 0.0
+    isfinite(z) && _off_table(_float_coordinate(z) + dz, psf.z_min, psf.z_max) || return nothing
+    how = has_z_coordinate(emitter) ? "" : ", taken for an emitter without z,"
+    iszero(dz) || (how *= " in a plane shifted by $dz μm")
+    message = "Emitter z=$z$how is outside SplinePSF z range " *
+        "[$(psf.z_min), $(psf.z_max)]; returning zero photon counts"
+    @warn message _id = (:dark_table, has_z_coordinate(emitter), iszero(dz)) maxlog = 1
+    return nothing
 end
 
 """

@@ -160,14 +160,17 @@ _widest_pixel(edges) = maximum(
     _check_emitter(psf::AbstractPSF, emitter::AbstractEmitter)
 
 Refuse an emitter that `psf` cannot image, before any pixel is computed: one below the
-depths of the PSF, or a dipole that is not the PSF's.
+depths of the PSF, or a dipole that is not the PSF's. Warn of one outside the depths of a table.
 """
 function _check_emitter(psf::AbstractPSF, emitter::AbstractEmitter)
     supports_3d(psf) && has_z_coordinate(emitter) &&
         _check_depth(emitter.z, _lowest_depth(psf))
+    _check_table_depth(psf, emitter)
     _check_dipole(psf, emitter)
     return nothing
 end
+# Only a table is dark at some depths. `dz` is the shift of the planes it is seen through.
+_check_table_depth(::AbstractPSF, ::AbstractEmitter, dz=0) = nothing
 
 # Smallest emitter z a PSF can evaluate. Only a VectorPSF whose NA exceeds the sample index
 # has one, the coverslip: its waves past the critical angle decay away from the coverslip,

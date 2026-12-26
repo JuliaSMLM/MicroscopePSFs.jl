@@ -72,8 +72,8 @@ SplinePSF(psf::AbstractPSF;
 - `lateral_range`: Half-width of lateral (xy) sampling range in microns
 - `axial_range`: Half-width of axial (z) sampling range in microns. A `VectorPSF` whose NA exceeds
   `n_medium` has no image below the coverslip: emitters there are outside its table, and dark. When you
-  give the z range yourself, start it at least two steps below 0: two samples there are kept, and make the
-  table accurate just above the coverslip. The light past the critical angle falls with depth, fastest for a
+  give the z range yourself, start it three steps below 0: the two or three samples just below the
+  coverslip are kept, and make the table accurate just above it. The light past the critical angle falls with depth, fastest for a
   high NA over a low `n_medium`; a warning names the axial step it needs
 - `lateral_step`: Step size in microns for lateral sampling
 - `axial_step`: Step size in microns for axial sampling: 0.1 by default, and λ/(16n) for a `FourPiPSF`
@@ -151,7 +151,7 @@ coordinates outside the sampled range return zero.
   The boundaries belong to the table: derivatives there are those from inside.
   Rendering an emitter with finite z outside a 3D spline's sampled z range warns
   once, names the range, and returns a zero image. This applies to cameras,
-  explicit edges, and emitter batches.
+  explicit edges, emitter batches, and a `PlanePSF` of the table.
 
 ## Working with Experimental PSFs
 
