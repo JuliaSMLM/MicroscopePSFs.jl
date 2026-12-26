@@ -177,7 +177,8 @@ end
 function _from_below(z_range, glass, lowest)
     first(z_range) <= glass + _DEPTH_ROUNDING && last(z_range) >= glass && length(z_range) > 1 || return z_range
     more = 2 + ceil(Int, (glass - lowest) / step(z_range))
-    return range(first(z_range) - more * step(z_range); step = step(z_range), length = length(z_range) + more)
+    # From its end, which leaves the planes asked for as they are, to the last digit.
+    return range(; stop = last(z_range), step = step(z_range), length = length(z_range) + more)
 end
 
 # Period along z of the finest fringes of a PSF, in μm. A cubic table with 8 planes to a period is

@@ -241,6 +241,7 @@ end
     for t in (from_glass, SplinePSF(lens, across, across, -0.1:0.1:0.5))
         @test t.z_range ≈ table.z_range && t.original_grid ≈ table.original_grid
     end
+    @test SplinePSF(lens, across, across, 0.0:0.1:0.3).z_range[(end - 3):end] == 0.0:0.1:0.3
     @test first(SplinePSF(lens, across, across, 0.1:0.1:0.5).z_range) == 0.1
     @test SplinePSF(ScalarPSF(1.4, 0.6, 1.518; grid_size = 32), across, across, 0.0:0.1:0.5).z_range == 0.0:0.1:0.5
     membrane = [Emitter3D(x, y, z, 100.0) for (x, y, z) in
