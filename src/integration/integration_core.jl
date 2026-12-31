@@ -432,11 +432,17 @@ function _integrate_pixels_generic!(
     threaded::Bool=true
 )
     _check_emitter(psf, emitter)
-    mix = f === _intensity ? _dye_weights(psf, dipole_moments(emitter)) : ()
+    moments = f === _intensity ? dipole_moments(emitter) : nothing
+    weighted = !isnothing(moments) && _takes_weights(psf, moments)
     if supports_3d(psf) && has_z_coordinate(emitter)
+        # Two calls, and not one with a number of weights that is known at run time only: Enzyme's
+        # reverse mode fails on that.
+        !isnothing(moments) && weighted && return _integrate_pixels_at!(result, f, psf,
+            pixel_edges_x, pixel_edges_y, emitter.x, emitter.y, sampling, threaded,
+            _float_coordinate(emitter.z), _mixing(moments)...)
         # An integer z becomes floating point, as the lateral coordinates do.
         return _integrate_pixels_at!(result, f, psf, pixel_edges_x, pixel_edges_y,
-            emitter.x, emitter.y, sampling, threaded, _float_coordinate(emitter.z), mix...)
+            emitter.x, emitter.y, sampling, threaded, _float_coordinate(emitter.z))
     end
     return _integrate_pixels_at!(result, f, psf, pixel_edges_x, pixel_edges_y,
         emitter.x, emitter.y, sampling, threaded)
@@ -449,7 +455,7 @@ _all_finite(edges_x, edges_y, position::Vararg{Real}) =
     all(isfinite, edges_x) && all(isfinite, edges_y) && all(isfinite, position)
 
 # Exactly where the PSF allows it, on the grid of all rule points where it has one, and point
-# by point otherwise. `z` is the depth, if there is one, followed by the weights of `_dye_weights`.
+# by point otherwise. `z` is the depth, if there is one, and may be followed by the weights of `_mixing`.
 function _integrate_pixels_at!(result, f, psf, pixel_edges_x, pixel_edges_y,
         emitter_x, emitter_y, sampling, threaded, z::Vararg{Real,N}) where {N}
     if f === _intensity && sampling != 1 && _has_exact_pixels(psf, z...) &&

@@ -53,7 +53,7 @@ end
     camera = IdealCamera(20, 20, 0.1)
     apart(a, b) = maximum(abs, a - b) / maximum(abs, b)    # of the brightest pixel
     quiet(f) = with_logger(f, NullLogger())
-    at_point(psf, e, x, y, z) = M._intensity(psf, x, y, z, M._dye_weights(psf, dipole_moments(e))...)
+    at_point(psf, e, x, y, z) = M._intensity(psf, x, y, z, M._mixing(dipole_moments(e))...)
     # The light a fixed dye sends into the pupil over that of a dye that turns freely, from the energy
     # of pupils that are not normalized.
     function light(psf, dipole)

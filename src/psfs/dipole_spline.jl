@@ -6,15 +6,14 @@
 _mixing(m::DipoleMoments) = (3m.xx, 3m.yy, 3m.zz, 6m.xy, 6m.xz, 6m.yz)
 const _FREE = (1.0, 1.0, 1.0)    # a dye that turns freely has M = I/3, and needs the first three only
 
-# The weights that pixel integration passes on after the depth of an emitter: none where the PSF has one
-# image for every dye, or the dye no direction.
-_dye_weights(::AbstractPSF, ::Nothing) = ()
-_dye_weights(psf::Union{VectorPSF,PlanePSF,AnalyzerPSF,FourPiPSF,DipoleSplinePSF}, moments::DipoleMoments) =
-    supports_dipoles(psf) ? _mixing(moments) : ()
-function _dye_weights(psf::AbstractPSF, moments::DipoleMoments)
+# Whether pixel integration passes these weights on, after the depth of the emitter. It does not where the
+# PSF has one image for every dye.
+_takes_weights(psf::Union{VectorPSF,PlanePSF,AnalyzerPSF,FourPiPSF,DipoleSplinePSF}, ::DipoleMoments) =
+    supports_dipoles(psf)
+function _takes_weights(psf::AbstractPSF, moments::DipoleMoments)
     supports_dipoles(psf) && !_turns_freely(moments) && throw(ArgumentError("supports_dipoles is true for " *
         "$(nameof(typeof(psf))), and it has no integrate_pixels! of its own that draws a direction"))
-    return ()
+    return false
 end
 
 # --- From the fields of a PSF that has them ---
