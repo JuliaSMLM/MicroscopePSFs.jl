@@ -3,6 +3,21 @@
 Changes a caller has to act on. Full notes for every version are on the
 [releases page](https://github.com/JuliaSMLM/MicroscopePSFs.jl/releases).
 
+## [Unreleased]
+
+- `DipoleSplinePSF`: draws every emitter with the image of its own direction, for dyes that cannot turn freely,
+  in about twice the time of a `SplinePSF`. Made from a `VectorPSF` without a dipole, or from six stacks.
+- A `VectorPSF` made without a dipole draws a `DipoleEmitter3D` with its direction; it refused one before. The
+  photons of the emitter are then what its dye would give if it turned freely, so its image is brighter or
+  darker than with `VectorPSF(nₐ, λ, dipole)`, which is normalized to its own dipole.
+- `DipoleEmitter3D` has a keyword `constraint`: 1, the default, is a fixed dipole, and 0 one that turns freely.
+- An emitter type of your own gets a direction by a method of `dipole_moments`. `DipoleMoments` holds the moments of a
+  direction, and `supports_dipoles` tells whether a PSF draws one.
+- Loading a `VectorPSF` that was made without a dipole and saved by 0.5.6 or older reverses its stored field of the
+  dye along z, which those versions had with the wrong sign. No image of that PSF changes. A 4Pi PSF that pairs it
+  with an arm of a later version was wrong and is now right. A PSF of a fixed, tilted dipole from such a
+  file is still to be made anew.
+
 ## [0.5.8] - 2026-12-25
 
 Comparisons are with 0.5.7, at NA 1.4 and wavelength 0.6 μm.

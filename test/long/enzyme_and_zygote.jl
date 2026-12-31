@@ -29,6 +29,25 @@ using ForwardDiff, Enzyme, Zygote
         end
     end
 
+    @testset "Enzyme: a dye with a direction" begin
+        free = VectorPSF(1.2, 0.6; n_medium = 1.33, grid_size = 16)
+        tables = DipoleSplinePSF(free, -1.5:0.1:1.5, -1.5:0.1:1.5, 0.0:0.1:0.5)
+        edges, weights = 0.0:0.1:0.8, [sin(i + 2j) for i in 1:8, j in 1:8]
+        # Depth, a component of the direction, and the constraint, whose off-axis weights pass zero.
+        for psf in (tables, free), make in (u -> (u, 0.7, 0.8), u -> (0.21, u, 0.8), u -> (0.21, 0.7, u)), at in (0.13, 0.4)
+            function loss(u)
+                z, px, g = promote(make(u)...)
+                dye = DipoleEmitter3D(0.41, 0.39, z, 1.0, DipoleVector(px, 0.2, 0.6); constraint = g)
+                return sum(weights .* integrate_pixels(psf, edges, edges, dye; threaded = false))
+            end
+            expected = ForwardDiff.derivative(loss, at)
+            forward = autodiff(set_runtime_activity(Forward), Const(loss), Duplicated(at, 1.0))
+            reverse = autodiff(set_runtime_activity(Reverse), Const(loss), Active, Active(at))
+            @test only(forward) ≈ expected rtol = 1.0e-6
+            @test reverse[1][1] ≈ expected rtol = 1.0e-6
+        end
+    end
+
     @testset "Enzyme: an end that rounding looks up past the last sample" begin
         along, across = range(-1.0; step = 0.03, length = 38), -0.2:0.1:0.2
         psf = SplinePSF([(2 + sin(3x) + y) / 1.2 for y in across, x in along], along, across)

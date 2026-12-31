@@ -132,21 +132,7 @@ function _table_3d(psf_stack, x_range, y_range, z_range, order, lowest=-Inf, cov
     
     # Create a copy of the grid data to ensure we own the memory
     grid_copy = convert(Array{Float64}, copy(psf_stack))
-    
-    # Create the BSpline interpolant with the specified order
-    if order == 3  # Cubic interpolation (most common case)
-        itp = interpolate(grid_copy, BSpline(Cubic(Line(OnGrid()))))
-    elseif order == 1  # Linear interpolation
-        itp = interpolate(grid_copy, BSpline(Linear()))
-    elseif order == 0  # Constant interpolation
-        itp = interpolate(grid_copy, BSpline(Constant()))
-    else
-        throw(ArgumentError("Interpolation order $order not supported. Use 0 (constant), 1 (linear), or 3 (cubic)"))
-    end
-    
-    # Scale the interpolant to the provided coordinate ranges
-    # The scale function expects individual ranges, not a tuple
-    scaled_itp = scale(itp, y_range_f64, x_range_f64, z_range_f64)
+    scaled_itp = _scaled_spline(grid_copy, order, y_range_f64, x_range_f64, z_range_f64)
     
     return SplinePSF{Float64, typeof(scaled_itp)}(
         scaled_itp, x_range_f64, y_range_f64, z_range_f64,
@@ -154,6 +140,21 @@ function _table_3d(psf_stack, x_range, y_range, z_range, order, lowest=-Inf, cov
         Float64(first(y_range_f64)), Float64(last(y_range_f64)),
         max(Float64(first(z_range_f64)), lowest), Float64(last(z_range_f64)),
         grid_copy, order, _least(grid_copy), coverslip)
+end
+
+# The B-spline of the given order through the samples of `grid`, which it may keep.
+function _scaled_spline(grid, order, ranges...)
+    if order == 3  # Cubic interpolation (most common case)
+        itp = interpolate(grid, BSpline(Cubic(Line(OnGrid()))))
+    elseif order == 1  # Linear interpolation
+        itp = interpolate(grid, BSpline(Linear()))
+    elseif order == 0  # Constant interpolation
+        itp = interpolate(grid, BSpline(Constant()))
+    else
+        throw(ArgumentError("Interpolation order $order not supported. Use 0 (constant), 1 (linear), or 3 (cubic)"))
+    end
+    # The scale function expects individual ranges, not a tuple
+    return scale(itp, ranges...)
 end
 
 # The first plane to sample when plane i is the first at or above the coverslip, `glass`. A cubic
@@ -201,6 +202,8 @@ function _default_planes(psf, half)
     return finest < 0.0999 ? range(-half, half; length=2ceil(Int, half / finest - 1e-6) + 1) :
         range(-half, half, step=0.1)
 end
+_planes_to(psf, half, step) =
+    isnothing(step) ? _default_planes(psf, half) : range(-half, half; step)
 _table_step(::AbstractPSF) = Inf
 _table_step(psf::SplinePSF) = Float64(step(psf.z_range))
 
@@ -268,21 +271,7 @@ function _table_2d(psf_stack, x_range, y_range, order)
     
     # Create a copy of the grid data to ensure we own the memory
     grid_copy = convert(Array{Float64}, copy(psf_stack))
-    
-    # Create the BSpline interpolant with the specified order
-    if order == 3  # Cubic interpolation (most common case)
-        itp = interpolate(grid_copy, BSpline(Cubic(Line(OnGrid()))))
-    elseif order == 1  # Linear interpolation
-        itp = interpolate(grid_copy, BSpline(Linear()))
-    elseif order == 0  # Constant interpolation
-        itp = interpolate(grid_copy, BSpline(Constant()))
-    else
-        throw(ArgumentError("Interpolation order $order not supported. Use 0 (constant), 1 (linear), or 3 (cubic)"))
-    end
-    
-    # Scale the interpolant to the provided coordinate ranges
-    # The scale function expects individual ranges, not a tuple
-    scaled_itp = scale(itp, y_range_f64, x_range_f64)
+    scaled_itp = _scaled_spline(grid_copy, order, y_range_f64, x_range_f64)
     
     return SplinePSF{Float64, typeof(scaled_itp)}(
         scaled_itp, x_range_f64, y_range_f64, nothing,
@@ -333,7 +322,16 @@ function SplinePSF(psf::AbstractPSF,
                   y_range::AbstractRange,
                   z_range::AbstractRange;
                   order::Integer=3)
-    source, lowest, bottom, top = _table_source(psf)
+    source, depths... = _table_source(psf)
+    z_range, imaged = _table_planes(psf, z_range, depths...)
+    psf_stack = _sample_psf_3d(source, x_range, y_range, z_range)
+    _warn_dropped_light(psf, view(psf_stack, :, :, imaged), x_range, y_range, z_range[imaged])
+    return _table_3d(psf_stack, x_range, y_range, z_range, order, first(depths), _coverslip(psf))
+end
+
+# The planes to sample for a table of `psf` over `z_range`, and which of them it images: see
+# `_table_source` for the three depths.
+function _table_planes(psf, z_range, lowest, bottom, top)
     glass = max(lowest, _coverslip(psf))
     z_range = _from_below(z_range, _coverslip(psf), lowest)
     held(z) = bottom - _DEPTH_ROUNDING <= z <= top + _DEPTH_ROUNDING
@@ -347,9 +345,7 @@ function SplinePSF(psf::AbstractPSF,
         findfirst(>=(bottom - _DEPTH_ROUNDING), z_range))
     z_range, imaged = z_range[start:last(imaged)], imaged .- (start - 1)
     _warn_coarse_fringes(psf, z_range)
-    psf_stack = _sample_psf_3d(source, x_range, y_range, z_range)
-    _warn_dropped_light(psf, view(psf_stack, :, :, imaged), x_range, y_range, z_range[imaged])
-    return _table_3d(psf_stack, x_range, y_range, z_range, order, lowest, _coverslip(psf))
+    return z_range, imaged
 end
 
 """
@@ -429,9 +425,7 @@ function SplinePSF(psf::AbstractPSF;
     # Use the dimension capability instead of probing evaluation exceptions.
     # Create either a 2D or 3D SplinePSF based on the input PSF
     if supports_3d(psf)
-        z_range = isnothing(axial_step) ? _default_planes(psf, axial_range) :
-            range(-axial_range, axial_range, step=axial_step)
-        return SplinePSF(psf, x_range, y_range, z_range; order=order)
+        return SplinePSF(psf, x_range, y_range, _planes_to(psf, axial_range, axial_step); order=order)
     else
         return SplinePSF(psf, x_range, y_range; order=order)
     end
@@ -712,17 +706,22 @@ function _pixel_weights(spline, d, edges, center, lo, hi)
 end
 
 # Summed over depth first, then over y, then over x, as in `_SplineGrid`.
-function _exact_pixels!(result, psf::SplinePSF, edges_x, edges_y, x₀, y₀, z::Vararg{Real,N}) where {N}
+_exact_pixels!(result, psf::SplinePSF, edges_x, edges_y, x₀, y₀, z::Vararg{Real,N}) where {N} =
+    _table_pixels!(result, psf, psf.spline, Interpolations.coefficients(psf.spline), psf.least,
+        edges_x, edges_y, x₀, y₀, z...)
+
+# `psf` has the ends of the table, `spline` its grid, and `coefs` the coefficients to sum.
+function _table_pixels!(result, psf, spline, coefs, least, edges_x, edges_y, x₀, y₀,
+        z::Vararg{Real,N}) where {N}
     fill!(result, 0)
-    spline = psf.spline
     depth = ndims(spline) == 3 && isempty(z) ? (0.0,) : z
     any(z -> _off_table(z, psf.z_min, psf.z_max), depth) && return result
     columns, wx = _pixel_weights(spline, 2, edges_x, x₀, psf.x_min, psf.x_max)
     rows, wy = _pixel_weights(spline, 1, edges_y, y₀, psf.y_min, psf.y_max)
     (all(isempty, columns) || all(isempty, rows)) && return result
-    plane = _coefficient_plane(Interpolations.coefficients(spline), _span(rows), _span(columns),
+    plane = _coefficient_plane(coefs, _span(rows), _span(columns),
         ndims(spline) == 2 ? nothing : only(_axis_weights(spline, 3, depth, psf.z_min, psf.z_max)))
-    return _sum_table!(result, plane, rows, wy, columns, wx, psf.least)
+    return _sum_table!(result, plane, rows, wy, columns, wx, least)
 end
 # From the first to the last coefficient in reach of any pixel. (Enzyme cannot take a `filter` here.)
 function _span(ranges)
@@ -822,13 +821,15 @@ end
 
 # --- Integration methods for pixel calculation ---
 
-function _check_table_depth(psf::SplinePSF, emitter::AbstractEmitter, dz=0)
+function _check_table_depth(psf::Union{SplinePSF,DipoleSplinePSF}, emitter::AbstractEmitter, dz=0)
     supports_3d(psf) || return nothing
+    psf isa DipoleSplinePSF && !has_z_coordinate(emitter) && throw(ArgumentError(
+        "A DipoleSplinePSF requires an emitter with a z-coordinate"))
     z = has_z_coordinate(emitter) ? emitter.z : 0.0
     isfinite(z) && _off_table(_float_coordinate(z) + dz, psf.z_min, psf.z_max) || return nothing
     how = has_z_coordinate(emitter) ? "" : ", taken for an emitter without z,"
     iszero(dz) || (how *= " in a plane shifted by $dz μm")
-    message = "Emitter z=$z$how is outside SplinePSF z range " *
+    message = "Emitter z=$z$how is outside $(nameof(typeof(psf))) z range " *
         "[$(psf.z_min), $(psf.z_max)]; returning zero photon counts"
     @warn message _id = (:dark_table, has_z_coordinate(emitter), iszero(dz)) maxlog = 1
     return nothing

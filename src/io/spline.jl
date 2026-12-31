@@ -30,8 +30,7 @@ function _save_psf_impl(file::_H5Parent, psf::SplinePSF)
     # Save z_range if this is a 3D PSF
     if is_3d
         _io_save_range(params, "z_range", psf.z_range)
-        psf.z_min > first(psf.z_range) && (params["z_min"] = psf.z_min)
-        isfinite(psf.coverslip) && (params["coverslip"] = psf.coverslip)
+        _io_save_depths(params, psf)
     end
     
     # Save the original grid data
@@ -65,10 +64,7 @@ function _load_psf_impl(file::_H5Parent, ::Type{SplinePSF})
     if dimensions == "3D"
         # Load z_range for 3D PSF
         z_range = _io_load_range(params, "z_range")
-        
-        z_min = haskey(params, "z_min") ? read(params["z_min"]) : -Inf
-        # Without the coverslip in the file, a table that starts below it still tells.
-        coverslip = haskey(params, "coverslip") ? read(params["coverslip"]) : z_min
+        z_min, coverslip = _io_load_depths(params)
         isfinite(coverslip) && return _table_3d(
             grid, x_range, y_range, z_range, interp_order, z_min, coverslip)
         # Create 3D SplinePSF using the standard constructor
@@ -77,4 +73,51 @@ function _load_psf_impl(file::_H5Parent, ::Type{SplinePSF})
         # Create 2D SplinePSF
         return SplinePSF(grid, x_range, y_range; order=interp_order)
     end
+end
+
+# Where a table of a VectorPSF with light past the critical angle starts, and its coverslip.
+function _io_save_depths(params, psf)
+    psf.z_min > first(psf.z_range) && (params["z_min"] = psf.z_min)
+    isfinite(psf.coverslip) && (params["coverslip"] = psf.coverslip)
+    return nothing
+end
+function _io_load_depths(params)
+    z_min = haskey(params, "z_min") ? read(params["z_min"]) : -Inf
+    # Without the coverslip in the file, a table that starts below it still tells.
+    return z_min, haskey(params, "coverslip") ? read(params["coverslip"]) : z_min
+end
+
+const _PRODUCTS = ("xx", "yy", "zz", "xy", "xz", "yz")
+
+"""
+    _save_psf_impl(file::_H5Parent, psf::DipoleSplinePSF)
+
+Save the six tables of a DipoleSplinePSF as their samples, each `[y, x, z]`, in the group "data"
+under the names xx, yy, zz, xy, xz and yz.
+"""
+function _save_psf_impl(file::_H5Parent, psf::DipoleSplinePSF)
+    params = create_group(file, "parameters")
+    params["interp_order"] = psf.interp_order
+    _io_save_range(params, "x_range", psf.x_range)
+    _io_save_range(params, "y_range", psf.y_range)
+    _io_save_range(params, "z_range", psf.z_range)
+    _io_save_depths(params, psf)
+    data = create_group(file, "data")
+    for (name, spline) in zip(_PRODUCTS, psf.splines)
+        data[name] = _samples(spline)
+    end
+end
+
+"""
+    _load_psf_impl(file::_H5Parent, ::Type{DipoleSplinePSF})
+
+Load a DipoleSplinePSF from an HDF5 file. Its tables equal the saved ones up to rounding.
+"""
+function _load_psf_impl(file::_H5Parent, ::Type{DipoleSplinePSF})
+    params, data = file["parameters"], file["data"]
+    _io_check_required_fields(params, ["interp_order"])
+    _io_check_required_fields(data, _PRODUCTS)
+    ranges = map(name -> _io_load_range(params, name), ("x_range", "y_range", "z_range"))
+    return _dipole_tables(map(name -> read(data[name]), _PRODUCTS), ranges...,
+        read(params["interp_order"]), _io_load_depths(params)...)
 end

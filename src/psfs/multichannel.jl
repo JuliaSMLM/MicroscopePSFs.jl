@@ -83,6 +83,7 @@ function _table_source(p::PlanePSF)
 end
 _coverslip(p::PlanePSF) = _coverslip(p.psf) - (_is_table(p) ? p.dz : zero(p.dz))
 _psf_dipole(p::PlanePSF) = _psf_dipole(p.psf)
+supports_dipoles(p::PlanePSF) = supports_dipoles(p.psf)
 _plane_light(p::PlanePSF, z) = _plane_light(p.psf, z)
 
 _n_components(::AbstractPSF) = 0
@@ -128,6 +129,7 @@ _lateral_scale(p::AnalyzerPSF) = _lateral_scale(p.psf)
 _lowest_depth(p::AnalyzerPSF) = _lowest_depth(p.psf)
 _coverslip_decay(p::AnalyzerPSF) = _coverslip_decay(p.psf)
 _psf_dipole(p::AnalyzerPSF) = _psf_dipole(p.psf)
+supports_dipoles(p::AnalyzerPSF) = supports_dipoles(p.psf)
 (p::AnalyzerPSF)(x::Real, y::Real, z::Real) =
     sum(abs2(E[p.component]) for E in dipole_fields(p.psf, x, y, z))
 dipole_fields(p::AnalyzerPSF, x::Real, y::Real, z::Real) =
@@ -262,6 +264,7 @@ end
 _n_components(p::FourPiPSF) = _n_components(p.top)
 _lateral_scale(p::FourPiPSF) = min(_lateral_scale(p.top), _lateral_scale(p.bottom))
 _psf_dipole(p::FourPiPSF) = _psf_dipole(p.top)
+supports_dipoles(p::FourPiPSF) = supports_dipoles(p.top) && supports_dipoles(p.bottom)
 # On the axis the two waves run through the sample against each other.
 _fringe_period(p::FourPiPSF) = Float64(_arm_wavelength(p.top)) /
     (2 * max(_sample_index(p.top), _sample_index(p.bottom)))
@@ -415,6 +418,8 @@ handle its channels explicitly.
 - `channels`: Nonempty collection of `AbstractPSF`s, each normalized alone.
 - `registration`: One 2×3 matrix `[A t]` per channel, mapping absolute reference
   camera coordinates in microns to channel coordinates: `[xᵢ,yᵢ] = A*[x,y]+t`.
+  It maps positions. A channel that is mirrored or turned against the reference sees
+  the direction of a dye mirrored or turned with it: apply `A` to `px` and `py` too.
   Defaults to identity; absolute coordinates keep registration valid after crops.
 - `transmission`: Nonnegative fractions of the emitter's total photons; their
   sum must not exceed one beyond summation rounding. Defaults to equal splitting.

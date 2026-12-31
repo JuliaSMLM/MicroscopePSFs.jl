@@ -25,6 +25,7 @@ A Julia package for working with microscope Point Spread Functions (PSFs). This 
 | `ScalarPSF` | 3D scalar diffraction model | `nₐ`, `λ`, `n` | 3D imaging, aberrations |
 | `VectorPSF` | 3D vectorial model with polarization | `nₐ`, `λ`, optional dipole | High-NA objectives, polarization effects |
 | `SplinePSF` | B-spline approximation | Source PSF, sampling parameters | Accelerating computation of complex PSFs |
+| `DipoleSplinePSF` | Six B-spline tables | `VectorPSF` without a dipole, sampling parameters | Simulating dyes that each have a direction |
 
 For detailed descriptions of each PSF type, see the [documentation](https://JuliaSMLM.github.io/MicroscopePSFs.jl/stable/psfs/overview/).
 

@@ -62,7 +62,7 @@ export pupil_at
 export GaussianPSF, AiryPSF
 export ScalarPSF
 export VectorPSF
-export SplinePSF
+export SplinePSF, DipoleSplinePSF
 export dipole_fields, PlanePSF, AnalyzerPSF, FourPiPSF, MultiChannelPSF, channel_position
 
 # Re-export from SMLMData
@@ -74,6 +74,7 @@ export DipoleEmitter3D
 
 # Dipole types and functions
 export DipoleVector, DipoleEmitter3D
+export DipoleMoments, dipole_moments, supports_dipoles
 export calculate_pupil_field, calculate_fresnel_coefficients
 
 # Vector pupil physics primitives (pure, branch-free, broadcast-/AD-safe;
@@ -102,6 +103,7 @@ include("psfs/scalar3d.jl")
 include("psfs/vector3d.jl")
 include("psfs/spline_psf.jl")
 include("psfs/multichannel.jl")
+include("psfs/dipole_spline.jl")
 
 # I/O functions
 include("io/io.jl")

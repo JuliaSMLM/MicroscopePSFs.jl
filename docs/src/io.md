@@ -73,7 +73,8 @@ save_psf("my_airy_psf_with_metadata.h5", psf; metadata=metadata)
 
 The I/O system supports saving and loading the following types:
 
-- All PSF models (`GaussianPSF`, `AiryPSF`, `ScalarPSF`, `VectorPSF`, `SplinePSF`)
+- All PSF models (`GaussianPSF`, `AiryPSF`, `ScalarPSF`, `VectorPSF`, `SplinePSF`,
+  `DipoleSplinePSF`, `PlanePSF`, `AnalyzerPSF`, `FourPiPSF`) and the container `MultiChannelPSF`
 - Pupil functions (`PupilFunction`, `VectorPupilFunction`)
 - Zernike coefficients (`ZernikeCoefficients`)
 

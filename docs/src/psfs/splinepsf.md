@@ -2,6 +2,9 @@
 
 The `SplinePSF` model provides an efficient representation of point spread functions using B-spline interpolation. Unlike other PSF models that are based on physical principles, SplinePSF is a computational acceleration technique that can significantly speed up PSF evaluations for complex models, or represent experimentally measured PSFs.
 
+A `SplinePSF` has one image for every dye. For dyes that each have a direction of their own, see
+[`DipoleSplinePSF`](dipolesplinepsf.md).
+
 ## Mathematical Model
 
 The SplinePSF uses B-spline interpolation to rapidly evaluate a pre-computed PSF grid:

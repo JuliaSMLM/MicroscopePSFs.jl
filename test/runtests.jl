@@ -64,6 +64,7 @@ using HDF5
     include("edge_derivative_tests.jl")
     include("plane_focus_tests.jl")
     include("table_and_edge_tests.jl")
+    include("dipole_direction_tests.jl")
 
     @testset "Release regressions" begin
         include("release_regression_tests.jl")

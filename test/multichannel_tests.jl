@@ -674,6 +674,7 @@ end
         @test all(n -> n in names(MicroscopePSFs), original)
         @test all(n -> n in names(MicroscopePSFs),
                   [:dipole_fields,:PlanePSF,:AnalyzerPSF,:FourPiPSF,
-                   :MultiChannelPSF,:channel_position])
+                   :MultiChannelPSF,:channel_position,:DipoleSplinePSF,:DipoleMoments,
+                   :dipole_moments,:supports_dipoles])
     end
 end

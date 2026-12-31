@@ -23,7 +23,8 @@ AbstractPSF{T}
 │   └── AiryPSF{T}             # 2D Airy diffraction pattern
 ├── Abstract3DPSF{T}
 │   ├── ScalarPSF{T}           # 3D scalar diffraction
-│   └── VectorPSF{T}           # 3D vectorial with dipole
+│   ├── VectorPSF{T}           # 3D vectorial with dipole
+│   └── DipoleSplinePSF{T,IT}  # Six spline tables, for a direction of every emitter
 └── SplinePSF{T,IT}            # Spline interpolation (2D/3D)
 
 PupilFunction{T}               # Complex pupil for scalar models
@@ -126,8 +127,9 @@ points per pixel axis; the default follows from the pixel size and λ/NA, at lea
 `SplinePSF` is integrated exactly for any `sampling` but 1, the pixel center.
 Wavelengths outside 0.1 to 10 μm and Gaussian widths outside 0.01 to 10 μm warn.
 A `VectorPSF` with `nₐ > n_medium` refuses emitters more than λ/30 below the coverslip (z = 0); use `z_stage`
-to move the focal plane. A `DipoleEmitter3D` must have the dipole of the PSF; a PSF that does not say
-which dipole it models, such as a `SplinePSF`, warns.
+to move the focal plane. A `DipoleEmitter3D` must have the dipole of a PSF made with one; a PSF that does not say
+which dipole it models, such as a `SplinePSF`, warns. A `VectorPSF` made without a dipole and a `DipoleSplinePSF`
+draw any direction (`supports_dipoles(psf)`), with `photons` counted as for a dye that turns freely.
 
 Gaussian pixel integration uses exact erf differences for any `sampling`,
 including explicit pixel edges and multiple emitters. Values are photon counts:
@@ -273,6 +275,19 @@ image_x = integrate_pixels(psf_x, camera, emitter)
 emitter_z = DipoleEmitter3D(5.0, 5.0, 0.0, 1000.0, dipole_z)
 image_z = integrate_pixels(psf_z, camera, emitter_z)
 ```
+
+Many dyes, each with its own direction, fixed (`constraint=1`, the default) or wobbling:
+
+```julia
+free = VectorPSF(1.4, 0.690)                    # without a dipole
+tables = DipoleSplinePSF(free, -3:0.05:3, -3:0.05:3, 0:0.05:0.5)
+dyes = [DipoleEmitter3D(1 + 8rand(), 1 + 8rand(), 0.4rand(), 1000.0, DipoleVector(randn(3)...); constraint=0.8)
+        for _ in 1:100]
+image = integrate_pixels(tables, camera, dyes)
+```
+
+An emitter type of your own needs one method:
+`MicroscopePSFs.dipole_moments(e::MyEmitter) = DipoleMoments(e.direction; constraint=e.constraint)`.
 
 ### 4. Performance Optimization with Splines
 

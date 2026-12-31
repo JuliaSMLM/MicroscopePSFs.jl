@@ -98,6 +98,12 @@ which promotes integer and rational inputs to floating point.
 - `z::T`: z-coordinate in microns
 - `photons::T`: number of photons
 - `dipole::DipoleVector{T}`: dipole orientation vector
+- `constraint::T`: 1 for a dipole that is fixed (default), 0 for one that turns freely; set it with
+  the keyword `constraint`. See [`DipoleMoments`](@ref)
+
+A PSF made for one dipole puts `photons` into the image. A PSF that draws any direction,
+[`supports_dipoles`](@ref), takes `photons` as what the dye would give if it turned freely, and the
+light in the image depends on the direction.
 """
 mutable struct DipoleEmitter3D{T} <: AbstractEmitter
     x::T
@@ -105,13 +111,15 @@ mutable struct DipoleEmitter3D{T} <: AbstractEmitter
     z::T 
     photons::T
     dipole::DipoleVector{T}
+    constraint::T
 
     function DipoleEmitter3D{T}(x::Real, y::Real, z::Real, photons::Real,
-        dipole::DipoleVector) where {T<:Real}
+        dipole::DipoleVector; constraint::Real=1) where {T<:Real}
         _require_fixed_dipole(dipole)
+        _check_constraint(constraint)
         try
             orientation = DipoleVector{T}(dipole.px, dipole.py, dipole.pz)
-            return new{T}(T(x), T(y), T(z), T(photons), orientation)
+            return new{T}(T(x), T(y), T(z), T(photons), orientation, T(constraint))
         catch e
             if e isa InexactError || e isa OverflowError || e isa ArgumentError
                 throw(ArgumentError(
@@ -125,29 +133,32 @@ mutable struct DipoleEmitter3D{T} <: AbstractEmitter
 end
 
 """
-    DipoleEmitter3D(x::Real, y::Real, z::Real, photons::Real, dipole::DipoleVector)
+    DipoleEmitter3D(x::Real, y::Real, z::Real, photons::Real, dipole::DipoleVector;
+                    constraint::Real=1)
 
 Create an emitter at `(x, y, z)` in microns with the given photon count and a
 normalized, nonzero dipole orientation. Numeric arguments promote together;
 integer and rational inputs promote to floating point.
 Returns a `DipoleEmitter3D`; use a nonzero `dipole` for a fixed emitter.
+`constraint` is 1 for a fixed dipole and falls to 0 for one that turns freely.
 
 # Examples
 ```julia
 emitter = DipoleEmitter3D(1.0, 1.0, 0.0, 1000.0, DipoleVector(2.0, 0.0, 0.0))
+wobbling = DipoleEmitter3D(1.0, 1.0, 0.0, 1000.0, DipoleVector(2.0, 0.0, 0.0); constraint=0.7)
 ```
 """
 function DipoleEmitter3D(x::Real, y::Real, z::Real, photons::Real,
-    dipole::DipoleVector)
+    dipole::DipoleVector; constraint::Real=1)
     T = float(promote_type(typeof(x), typeof(y), typeof(z), typeof(photons),
-        typeof(dipole.px)))
-    return DipoleEmitter3D{T}(x, y, z, photons, dipole)
+        typeof(dipole.px), typeof(constraint)))
+    return DipoleEmitter3D{T}(x, y, z, photons, dipole; constraint)
 end
 
 # Constructor with vector normalization
 """
     DipoleEmitter3D(x::Real, y::Real, z::Real, photons::Real,
-                    dx::Real, dy::Real, dz::Real)
+                    dx::Real, dy::Real, dz::Real; constraint::Real=1)
 
 Create a `DipoleEmitter3D` with specified position, number of photons, and dipole orientation.
 The dipole orientation vector will be normalized and must be nonzero.
@@ -160,11 +171,98 @@ The dipole orientation vector will be normalized and must be nonzero.
 - `dx::Real`: x component of dipole orientation (normalized)
 - `dy::Real`: y component of dipole orientation (normalized)
 - `dz::Real`: z component of dipole orientation (normalized)
+- `constraint::Real`: 1 for a fixed dipole, 0 for one that turns freely
 """
 function DipoleEmitter3D(x::Real, y::Real, z::Real, photons::Real,
-                        dx::Real, dy::Real, dz::Real)
-    return DipoleEmitter3D(x, y, z, photons, DipoleVector(dx, dy, dz))
+                        dx::Real, dy::Real, dz::Real; constraint::Real=1)
+    return DipoleEmitter3D(x, y, z, photons, DipoleVector(dx, dy, dz); constraint)
 end
 
+_check_constraint(g) = 0 <= _primal(g) <= 1 || throw(ArgumentError(
+    "constraint=$g must be from 0, a dipole that turns freely, to 1, a fixed one"))
 
+"""
+    DipoleMoments(direction::DipoleVector; constraint::Real=1)
+    DipoleMoments(xx, yy, zz, xy, xz, yz)
+
+Second moments of the direction of a dye while it is imaged. Its image depends on nothing else about
+how it is turned.
+
+For a direction p and a constraint g they are the elements of `g p pᵀ + (1 - g)/3 I`: a dye that is
+fixed has `constraint=1` and one that turns freely 0, whatever its direction. In between it wobbles
+evenly about `direction`. [Zhang and Lew](https://arxiv.org/abs/1811.09017) call g the
+rotational constraint. The six numbers themselves, the averages of `px*px`, `py*py`, `pz*pz`,
+`px*py`, `px*pz` and `py*pz` over the exposure, describe any other motion.
+
+# Fields
+- `xx`, `yy`, `zz`, `xy`, `xz`, `yz`: the moments; `xx + yy + zz` is 1. The axes are those of the
+  emitter: x and y of the camera, and z from the coverslip into the sample
+
+# Examples
+```julia
+fixed = DipoleMoments(DipoleVector(1.0, 0.0, 1.0))
+wobbling = DipoleMoments(DipoleVector(1.0, 0.0, 1.0); constraint=0.7)
+in_plane = DipoleMoments(0.5, 0.5, 0.0, 0.0, 0.0, 0.0)    # turns freely in the plane of the camera
+```
+
+See also [`dipole_moments`](@ref), [`DipoleSplinePSF`](@ref).
+"""
+struct DipoleMoments{T<:Real}
+    xx::T
+    yy::T
+    zz::T
+    xy::T
+    xz::T
+    yz::T
+
+    function DipoleMoments{T}(xx::Real, yy::Real, zz::Real, xy::Real, xz::Real, yz::Real) where {T<:Real}
+        _check_moments(map(m -> Float64(_primal(m)), (xx, yy, zz, xy, xz, yz))...)
+        return new{T}(xx, yy, zz, xy, xz, yz)
+    end
+end
+
+function DipoleMoments(xx::Real, yy::Real, zz::Real, xy::Real, xz::Real, yz::Real)
+    six = promote(float(xx), float(yy), float(zz), float(xy), float(xz), float(yz))
+    return DipoleMoments{typeof(first(six))}(six...)
+end
+
+function DipoleMoments(direction::DipoleVector; constraint::Real=1)
+    _require_fixed_dipole(direction)
+    _check_constraint(constraint)
+    T = float(promote_type(typeof(direction.px), typeof(constraint)))
+    g, x, y, z = T(constraint), T(direction.px), T(direction.py), T(direction.pz)
+    free = (1 - g) / 3
+    return DipoleMoments{T}(
+        g * x^2 + free, g * y^2 + free, g * z^2 + free, g * x * y, g * x * z, g * y * z)
+end
+
+# Averages of products of the components of unit vectors: their trace is 1, and no combination of
+# directions has a negative average square, so no principal minor is negative.
+function _check_moments(xx, yy, zz, xy, xz, yz; tolerance=1e-6)
+    all(isfinite, (xx, yy, zz, xy, xz, yz)) && abs(xx + yy + zz - 1) <= tolerance &&
+        min(xx, yy, zz) >= -tolerance &&
+        min(xx * yy - xy^2, xx * zz - xz^2, yy * zz - yz^2) >= -tolerance &&
+        xx * (yy * zz - yz^2) - xy * (xy * zz - yz * xz) + xz * (xy * yz - yy * xz) >= -tolerance ||
+        throw(ArgumentError("These are not the second moments of a direction: " *
+            "xx=$xx, yy=$yy, zz=$zz, xy=$xy, xz=$xz, yz=$yz. xx + yy + zz must be 1, and the " *
+            "matrix they form must have no negative eigenvalue"))
+    return nothing
+end
+
+"""
+    dipole_moments(emitter::AbstractEmitter)
+
+How the dye of `emitter` is turned: its [`DipoleMoments`](@ref), or `nothing` for a dye that turns
+freely, as every emitter does that has no method of its own.
+
+`integrate_pixels` asks this of every emitter, and draws one that has moments with the image of its own
+direction where the PSF can, see [`supports_dipoles`](@ref). An emitter type of your own that has a
+direction needs one method:
+
+```julia
+MicroscopePSFs.dipole_moments(e::MyEmitter) = DipoleMoments(e.direction; constraint=e.constraint)
+```
+"""
+dipole_moments(::AbstractEmitter) = nothing
+dipole_moments(e::DipoleEmitter3D) = DipoleMoments(e.dipole; constraint=e.constraint)
 

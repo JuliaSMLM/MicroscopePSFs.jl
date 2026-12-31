@@ -8,7 +8,7 @@ MicroscopePSFs.jl provides a flexible and performant framework for calculating m
 
 ## Features
 
-- Multiple PSF models: GaussianPSF, AiryPSF, ScalarPSF, VectorPSF, and SplinePSF
+- Multiple PSF models: GaussianPSF, AiryPSF, ScalarPSF, VectorPSF, SplinePSF, and DipoleSplinePSF
 - Common interface for all PSF types with function-call syntax `psf(x, y, z)`
 - Realistic camera pixel integration with `integrate_pixels(psf, camera, emitter)`
 - Support for optical aberrations via Zernike polynomials

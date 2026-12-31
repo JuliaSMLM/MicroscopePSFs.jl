@@ -246,6 +246,24 @@ function _check_base_aberration(nₐ, λ, base_pupil, base_zernike)
 end
 
 _psf_dipole(psf::VectorPSF) = length(psf.vector_pupils) == 1 ? psf.dipole : nothing    # rotating
+supports_dipoles(psf::VectorPSF) = length(psf.vector_pupils) == 3
+
+# Files of 0.5.6 and older hold the field of the dye along z with the opposite sign. The image of a
+# dye that turns freely does not show it, but that of any one direction is made from these fields. In
+# the pupil the product of the fields of the dyes along z and x is |Tp|² sinθ cosθ cosϕ, times that
+# of an aberration with itself: on the side of positive kx it is positive.
+function _face_along_z!(pupils)
+    x, z = pupils[1], pupils[3]
+    center = (size(z.Ex.field, 2) + 1) / 2
+    side = sum(CartesianIndices(z.Ex.field)) do I
+        (I[2] - center) * (_product(z.Ex.field[I], x.Ex.field[I]) + _product(z.Ey.field[I], x.Ey.field[I]))
+    end
+    if side < 0
+        z.Ex.field .*= -1
+        z.Ey.field .*= -1
+    end
+    return pupils
+end
 
 """
     _calculate_field_amplitude(

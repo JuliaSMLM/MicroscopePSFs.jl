@@ -214,27 +214,39 @@ end
 # Orientation of the fixed dipole a PSF models, nothing for a rotating dipole, and missing for a
 # PSF that does not say: a scalar model, a table, or a type defined outside the package.
 _psf_dipole(::AbstractPSF) = missing
-_check_dipole(::AbstractPSF, ::AbstractEmitter) = nothing
-function _check_dipole(psf::AbstractPSF, emitter::DipoleEmitter3D)
-    model, own = _psf_dipole(psf), emitter.dipole
-    if ismissing(model)
+_check_dipole(psf::AbstractPSF, emitter::AbstractEmitter) =
+    _check_dipole(psf, emitter, dipole_moments(emitter))
+_check_dipole(::AbstractPSF, ::AbstractEmitter, ::Nothing) = nothing
+function _check_dipole(psf::AbstractPSF, emitter::AbstractEmitter, own::DipoleMoments)
+    supports_dipoles(psf) && return nothing
+    model = _psf_dipole(psf)
+    if ismissing(model) || isnothing(model)
+        emitter isa DipoleEmitter3D || throw(ArgumentError("This emitter has a direction, and this " *
+            "PSF has one image for every dye. Use a VectorPSF made without a dipole, or a " *
+            "DipoleSplinePSF made from it"))
         @warn "This PSF does not say which dipole it models, so the orientation of a " *
             "DipoleEmitter3D is not used. The image is right if the PSF was made for that " *
-            "orientation, as a SplinePSF of a fixed dipole is; otherwise use " *
-            "VectorPSF(nₐ, λ, emitter.dipole; ...)" _id = (:dipole, objectid(psf)) maxlog = 1
+            "orientation, as a SplinePSF of a fixed dipole is; otherwise use a VectorPSF made " *
+            "without a dipole, or a DipoleSplinePSF made from it" _id = (:dipole, objectid(psf)) maxlog = 1
         return nothing
     end
-    isnothing(model) && throw(ArgumentError(
-        "This PSF models a rotating dipole, so it cannot image the orientation of a " *
-        "DipoleEmitter3D; use VectorPSF(nₐ, λ, emitter.dipole; ...), or an Emitter3D"))
-    a, b = float.([model.px, model.py, model.pz]), float.([own.px, own.py, own.pz])
-    # The two ends of a dipole are the same dipole. An angle of 1e-3 between them, more than a
-    # rounded orientation has, moves an image by 0.1 percent of its peak.
-    norm(cross(a, b)) <= 1e-3 || throw(ArgumentError(
-        "The emitter's dipole $(Tuple(b)) is not the PSF's $(Tuple(a)), and the image is " *
-        "the PSF's; build a VectorPSF with the emitter's dipole"))
+    # The average square of the component across the PSF's dipole p, 1 - pᵀMp: the squared sine of the
+    # angle between two fixed dipoles, whichever ends they show, and more for one that wobbles. An
+    # angle of 1e-3, more than a rounded orientation has, moves an image by 0.1 percent of its peak.
+    M = map(m -> Float64(_primal(m)), (own.xx, own.yy, own.zz, own.xy, own.xz, own.yz))
+    p = map(c -> Float64(_primal(c)), (model.px, model.py, model.pz))
+    across = 1 - (M[1] * p[1]^2 + M[2] * p[2]^2 + M[3] * p[3]^2 +
+        2 * (M[4] * p[1] * p[2] + M[5] * p[1] * p[3] + M[6] * p[2] * p[3]))
+    across <= 1.000001e-6 || throw(ArgumentError(
+        "The emitter's dipole" * (emitter isa DipoleEmitter3D ? " $((emitter.dipole.px,
+            emitter.dipole.py, emitter.dipole.pz)) with constraint $(emitter.constraint)" : "") *
+        " is not the PSF's, which is fixed along $p, and the image is the PSF's. Use a VectorPSF made " *
+        "without a dipole, or a DipoleSplinePSF made from it"))
     return nothing
 end
+
+# The PSF as the dye of one emitter sees it: itself where it has one image for all.
+_for_dye(psf::AbstractPSF, moments) = psf
 
 """
     _integrate_pixels_core!(
@@ -404,6 +416,7 @@ function _integrate_pixels_generic!(
     threaded::Bool=true
 )
     _check_emitter(psf, emitter)
+    f === _intensity && (psf = _for_dye(psf, dipole_moments(emitter)))
     if supports_3d(psf) && has_z_coordinate(emitter)
         # An integer z becomes floating point, as the lateral coordinates do.
         return _integrate_pixels_at!(result, f, psf, pixel_edges_x, pixel_edges_y,

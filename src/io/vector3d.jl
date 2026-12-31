@@ -60,7 +60,8 @@ end
     _load_psf_impl(file::_H5Parent, ::Type{VectorPSF})
 
 Load a VectorPSF from an HDF5 file, reconstructing all components.
-Stored pupil fields are preserved exactly.
+Stored pupil fields are preserved exactly, except that the field of the dye along z of a
+rotating dipole gets the sign it has here, which files of 0.5.6 and older have reversed.
 
 # Arguments
 - `file`: Open HDF5 file handle
@@ -119,6 +120,8 @@ function _load_psf_impl(file::_H5Parent, ::Type{VectorPSF})
         vector_pupils[i] = VectorPupilFunction(
             nₐ, λ, n_medium, n_coverslip, n_immersion, Ex, Ey)
     end
+    
+    num_pupils == 3 && _face_along_z!(vector_pupils)
     
     # Load base pupil if available
     base_pupil = nothing

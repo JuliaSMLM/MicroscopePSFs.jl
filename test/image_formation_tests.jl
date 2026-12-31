@@ -459,9 +459,11 @@ end
                 psf, camera, emitter(x_dipole)
             )
         end
-        @test_throws r"models a rotating dipole" integrate_pixels(
-            VectorPSF(1.4, 0.6; grid_size = 16), camera, emitter(z_dipole)
+        @test_throws r"not the PSF's" integrate_pixels(
+            fixed, camera, DipoleEmitter3D(0.3, 0.3, 0.1, 100.0, z_dipole; constraint = 0.9)
         )
+        # A PSF made without a dipole draws any: see dipole_direction_tests.jl.
+        @test integrate_pixels(VectorPSF(1.4, 0.6; grid_size = 16), camera, emitter(z_dipole)) != plain
         # An orientation from a text file or a Float32 array is still the same one.
         tilted = VectorPSF(1.4, 0.6, DipoleVector(sqrt(3) / 2, 0.0, 0.5); grid_size = 16)
         @test integrate_pixels(tilted, camera, emitter(DipoleVector(0.866, 0.0, 0.5))) ==

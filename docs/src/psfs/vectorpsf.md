@@ -123,10 +123,15 @@ psf = VectorPSF(1.4, 0.532, dipole_xy, n_medium=1.33)
 psf = VectorPSF(1.4, 0.532, n_medium=1.33)
 ```
 
-A `DipoleEmitter3D` carries an orientation of its own, and it must be the PSF's: `integrate_pixels`
-refuses another orientation, and refuses a `DipoleEmitter3D` for a rotating dipole. A PSF that does not
-say which dipole it models, such as a `SplinePSF` made from a fixed one, gives its own image and a
-warning. An `Emitter3D` takes the orientation of the PSF.
+A `DipoleEmitter3D` carries an orientation of its own. A PSF made without a dipole draws it with the image of
+that orientation, fixed or wobbling (`constraint`), and with the light that orientation sends into the objective; to
+draw many, make a [`DipoleSplinePSF`](dipolesplinepsf.md) from it. For a PSF made with a dipole the orientation must be
+the PSF's: `integrate_pixels` refuses another. A PSF that does not say which dipole it models, such as a `SplinePSF`
+made from a fixed one, gives its own image and a warning. An `Emitter3D` takes the orientation of the PSF.
+
+The two have different brightness. A PSF made with a dipole is normalized to it, so `photons` is the light in the
+image. One made without a dipole takes `photons` as what the dye would give if it turned freely, and the image of a
+fixed dye holds more or less, see [The light of a fixed dye](dipolesplinepsf.md#The-light-of-a-fixed-dye).
 
 The rotating dipole model represents a freely rotating fluorophore by calculating the incoherent sum of three orthogonal dipole orientations.
 

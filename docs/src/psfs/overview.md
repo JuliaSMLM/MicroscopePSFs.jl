@@ -11,6 +11,7 @@ MicroscopePSFs.jl provides several PSF (Point Spread Function) models with varyi
 | `ScalarPSF` | NA, λ, n | 3D | Yes | No | Moderate |
 | `VectorPSF` | NA, λ, dipole, n_medium, etc. | 3D | Yes | Yes | Slowest |
 | `SplinePSF` | any | 2D/3D | Via source PSF | Via source PSF | Fast evaluation |
+| `DipoleSplinePSF` | a `VectorPSF` without a dipole | 3D | Via source PSF | A direction for every emitter | Fast evaluation |
 
 ## When to Use Each PSF Type
 
@@ -55,6 +56,11 @@ Best for:
 - Using experimental PSF measurements from calibration beads
 - Performance-critical applications like real-time fitting
 - Creating fast approximations of complex physical models
+
+### DipoleSplinePSF
+
+Best for:
+- Simulating many dyes that cannot turn freely, each with its own direction
 
 ## Standard Usage Pattern
 
@@ -108,6 +114,7 @@ Time for one image of 20 by 20 pixels of 0.1 μm, on one thread of a desktop com
 |:------|:-----|
 | `GaussianPSF` | 0.003 ms |
 | `SplinePSF`, steps of 0.05 and 0.1 μm | 0.012 ms |
+| `DipoleSplinePSF` with the same steps, dye with a direction | 0.024 ms |
 | `AiryPSF` | 0.2 ms |
 | `ScalarPSF` | 1.3 ms |
 | `VectorPSF`, fixed dipole | 2.2 ms |

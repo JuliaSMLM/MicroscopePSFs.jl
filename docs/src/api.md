@@ -40,6 +40,7 @@ channel_position
 
 ```@docs
 SplinePSF
+DipoleSplinePSF
 ```
 
 ### Core Interface Functions
@@ -105,6 +106,9 @@ MicroscopePSFs.Zernike.noll2osa
 ```@docs
 DipoleVector
 DipoleEmitter3D
+DipoleMoments
+dipole_moments
+supports_dipoles
 ```
 
 ### I/O Functions

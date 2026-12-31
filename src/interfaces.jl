@@ -96,6 +96,25 @@ function dipole_fields(psf::AbstractPSF, x::Real, y::Real, z::Real)
         "use a ScalarPSF or VectorPSF with phase information"))
 end
 
+"""
+    supports_dipoles(psf::AbstractPSF) -> Bool
+
+Whether `integrate_pixels` can draw an emitter with a direction of its own, see
+[`dipole_moments`](@ref), with the image of that direction.
+
+It can for a `VectorPSF` made without a dipole, for a `PlanePSF`, `AnalyzerPSF` or `FourPiPSF` over
+such ones, and for a [`DipoleSplinePSF`](@ref). Any other PSF has one image for every dye. Given an
+emitter with a direction, a PSF made for one dipole accepts that dipole alone, and one that does not say
+which dipole it models throws, or warns for a `DipoleEmitter3D`.
+
+# Examples
+```julia
+supports_dipoles(VectorPSF(1.4, 0.6))                                # true
+supports_dipoles(VectorPSF(1.4, 0.6, DipoleVector(1.0, 0.0, 0.0)))   # false
+```
+"""
+supports_dipoles(::AbstractPSF) = false
+
 # """
 #     integrate_pixels(
 #         psf::AbstractPSF, 
