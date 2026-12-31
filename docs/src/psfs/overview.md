@@ -113,8 +113,8 @@ Time for one image of 20 by 20 pixels of 0.1 μm, on one thread of a desktop com
 | Model | Time |
 |:------|:-----|
 | `GaussianPSF` | 0.003 ms |
-| `SplinePSF`, steps of 0.05 and 0.1 μm | 0.012 ms |
-| `DipoleSplinePSF` with the same steps, dye with a direction | 0.024 ms |
+| `SplinePSF`, steps of 0.05 and 0.1 μm | 0.008 ms |
+| `DipoleSplinePSF` with the same steps, dye with a direction | 0.014 ms |
 | `AiryPSF` | 0.2 ms |
 | `ScalarPSF` | 1.3 ms |
 | `VectorPSF`, fixed dipole | 2.2 ms |
