@@ -33,8 +33,9 @@ using ForwardDiff, Enzyme, Zygote
         free = VectorPSF(1.2, 0.6; n_medium = 1.33, grid_size = 16)
         tables = DipoleSplinePSF(free, -1.5:0.1:1.5, -1.5:0.1:1.5, 0.0:0.1:0.5)
         edges, weights = 0.0:0.1:0.8, [sin(i + 2j) for i in 1:8, j in 1:8]
-        # Depth, a component of the direction, and the constraint, whose off-axis weights pass zero.
-        for psf in (tables, free), make in (u -> (u, 0.7, 0.8), u -> (0.21, u, 0.8), u -> (0.21, 0.7, u)), at in (0.13, 0.4)
+        # Depth, a component of the direction, and the constraint, also where their weights are zero.
+        for psf in (tables, free), (make, points) in ((u -> (u, 0.7, 0.8)) => (0.13,),
+                (u -> (0.21, u, 0.8)) => (0.0, 0.4), (u -> (0.21, 0.7, u)) => (0.0, 0.4, 1.0)), at in points
             function loss(u)
                 z, px, g = promote(make(u)...)
                 dye = DipoleEmitter3D(0.41, 0.39, z, 1.0, DipoleVector(px, 0.2, 0.6); constraint = g)

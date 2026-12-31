@@ -12,7 +12,10 @@ Changes a caller has to act on. Full notes for every version are on the
   darker than with `VectorPSF(nₐ, λ, dipole)`, which is normalized to its own dipole.
 - `DipoleEmitter3D` has a keyword `constraint`: 1, the default, is a fixed dipole, and 0 one that turns freely.
 - An emitter type of your own gets a direction by a method of `dipole_moments`. `DipoleMoments` holds the moments of a
-  direction, and `supports_dipoles` tells whether a PSF draws one.
+  direction, and `supports_dipoles` tells whether a PSF draws one. A PSF type of your own that draws the direction of a
+  `DipoleEmitter3D` in its own `integrate_pixels!` needs `supports_dipoles(::MyPSF) = true`: without it that emitter warns.
+- `integrate_pixels` refuses a `DipoleEmitter3D` that is not the dipole of its PSF also where the emitter is out of reach of
+  the camera; the image was dark.
 - Loading a `VectorPSF` that was made without a dipole and saved by 0.5.6 or older reverses its stored field of the
   dye along z, which those versions had with the wrong sign. No image of that PSF changes. A 4Pi PSF that pairs it
   with an arm of a later version was wrong and is now right. A PSF of a fixed, tilted dipole from such a

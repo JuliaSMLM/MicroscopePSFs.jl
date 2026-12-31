@@ -118,6 +118,8 @@ function _load_psf_impl(file::_H5Parent, ::Type{DipoleSplinePSF})
     _io_check_required_fields(params, ["interp_order"])
     _io_check_required_fields(data, _PRODUCTS)
     ranges = map(name -> _io_load_range(params, name), ("x_range", "y_range", "z_range"))
-    return _dipole_tables(map(name -> read(data[name]), _PRODUCTS), ranges...,
+    stacks = map(name -> read(data[name]), _PRODUCTS)
+    _check_products(stacks)
+    return _dipole_tables(stacks, ranges...,
         read(params["interp_order"]), _io_load_depths(params)...)
 end

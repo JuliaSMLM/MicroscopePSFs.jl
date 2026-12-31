@@ -45,6 +45,8 @@ _lateral_limits(psf::DipoleSplinePSF) =
     _table_limits(psf.x_min, psf.x_max), _table_limits(psf.y_min, psf.y_max)
 _coverslip(psf::DipoleSplinePSF) = Float64(psf.coverslip)
 _table_step(psf::DipoleSplinePSF) = Float64(step(psf.z_range))
+# One table made from the six is that of a dye that turns freely.
+_table_source(psf::DipoleSplinePSF) = _table_source(_one_table(_for_dye(psf, nothing)))
 
 (psf::DipoleSplinePSF)(x::Real, y::Real, z::Real) = _for_dye(psf, nothing)(x, y, z)
 
@@ -107,11 +109,10 @@ function _separable_grid(::typeof(_intensity), p::_TableView, xs, ys, z::Real)
     x = _axis_weights(grid, 2, xs, psf.x_min, psf.x_max)
     y = _axis_weights(grid, 1, ys, psf.y_min, psf.y_max)
     depth = only(_axis_weights(grid, 3, (z,), psf.z_min, psf.z_max))
-    # One table of two dimensions, filled where the points touch it.
+    # One table of two dimensions, of the coefficients that the points touch, under their own indices.
     rows, columns = _reach(y), _reach(x)
     mixed = _coefficient_plane(_MixedCoefficients(p), rows, columns, depth)
-    coefs = Interpolations.coefficients(grid)
-    plane = similar(coefs, eltype(mixed), axes(coefs, 1), axes(coefs, 2))
+    plane = similar(Interpolations.coefficients(grid), eltype(mixed), (rows, columns))
     plane[rows, columns] = mixed
     return _spline_grid(plane, x, y, nothing, [dark || _off_table(x, psf.x_min, psf.x_max) for x in xs],
         [j for (j, y) in enumerate(ys) if _off_table(y, psf.y_min, psf.y_max)], 0.0)
@@ -148,12 +149,13 @@ Called as `psf(x, y, z)` it is the PSF of a dye that turns freely.
 - `lateral_range`, `axial_range`, `lateral_step`, `axial_step`: as for `SplinePSF(psf; ...)`
 
 # Notes
-- The photons of an emitter are what its dye would give if it turned freely. A dye that is fixed sends
-  more or less of its light into the objective, and its image is that much brighter or darker: for NA
-  1.4 and a dye on a coverslip in water, 0.92 times in the plane of the camera and 1.17 times along the
-  axis. `VectorPSF(nₐ, λ, dipole)` is normalized to its own dipole, so the same `DipoleEmitter3D` has
+- The photons of an emitter count as for a dye that turns freely. A dye that is fixed sends more or less of
+  its light into the objective, and its image is that much brighter or darker: for NA 1.4 and a dye on a
+  coverslip in water, 0.92 times in the plane of the camera and 1.17 times along the axis. `VectorPSF(nₐ, λ, dipole)` is normalized to its own dipole, so the same `DipoleEmitter3D` has
   another brightness there
 - How strongly the laser excites a direction is not in that number, nor its polarization
+- A spline is least exact near its ends: let the z range start at 0 for a coverslip, and reach 1.5 steps
+  deeper than the emitters
 - The tables take the memory of six `SplinePSF`s without their samples: 164 MB for 201×201×81 points
 - `SplinePSF(psf, dipole; constraint=1)` gives one table for one direction, for a program that takes only a
   `SplinePSF`
@@ -208,16 +210,18 @@ end
 
 _free_light(six) = six[1] .+ six[2] .+ six[3]
 
-# Of fields E_a, the product of a and b is at most the root of those of a with a and of b with b. A
-# wrong order of the stacks breaks that. A thousandth of the brightest sample allows for rounding.
+# At every sample the products of three fields form a matrix without a negative eigenvalue: no direction
+# has a negative intensity. A wrong order of the stacks breaks that. A thousandth of the brightest
+# sample, added to the squares, allows for rounding; then no leading minor is negative.
 function _check_products(six)
     all(s -> all(isfinite, s), six) || throw(ArgumentError("The stacks hold values that are not finite"))
     slack = maximum(s -> maximum(abs, s), six) / 1000
-    within(c, a, b) = all(i -> abs(c[i]) <= sqrt(max(a[i], 0) * max(b[i], 0)) + slack, eachindex(a, b, c))
     xx, yy, zz, xy, xz, yz = six
-    all(s -> all(>=(-slack), s), (xx, yy, zz)) && within(xy, xx, yy) && within(xz, xx, zz) && within(yz, yy, zz) ||
-        throw(ArgumentError("These stacks are not products of the fields of three dyes: xx, yy and zz must " *
-            "not be negative, and xy, xz and yz not larger than those allow. Their order is xx, yy, zz, xy, xz, yz"))
+    all(eachindex(six...)) do i
+        a, b, c, d, e, f = xx[i] + slack, yy[i] + slack, zz[i] + slack, xy[i], xz[i], yz[i]
+        a >= 0 && a * b >= d^2 && a * (b * c - f^2) - d * (d * c - f * e) + e * (d * f - b * e) >= 0
+    end || throw(ArgumentError("These stacks are not products of the fields of three dyes: some direction " *
+        "would have a negative intensity. Their order is xx, yy, zz, xy, xz, yz"))
     return nothing
 end
 
@@ -258,16 +262,17 @@ SplinePSF(psf::DipoleSplinePSF, dipole::DipoleVector; constraint::Real=1) =
 SplinePSF(psf::DipoleSplinePSF, moments::DipoleMoments) = _one_table(_for_dye(psf, moments))
 function _one_table(p::_TableView)
     psf = p.psf
-    mixed = sum(map((w, spline) -> w .* _samples(spline), p.mix, _mixed_splines(p)))
-    return _table_3d(max.(mixed, 0), psf.x_range, psf.y_range, psf.z_range, psf.interp_order,
-        psf.z_min, psf.coverslip)
+    mixed = zeros(size(first(psf.splines)))
+    foreach((w, spline) -> _add_samples!(mixed, w, spline), p.mix, _mixed_splines(p))
+    mixed .= max.(mixed, 0)
+    return _table_3d(mixed, psf.x_range, psf.y_range, psf.z_range, psf.interp_order, psf.z_min, psf.coverslip)
 end
-
-# On other ranges, the table of a dye that turns freely, as from any PSF.
-SplinePSF(psf::DipoleSplinePSF, x_range::AbstractRange, y_range::AbstractRange, z_range::AbstractRange;
-    order::Integer=3) = SplinePSF(_one_table(_for_dye(psf, nothing)), x_range, y_range, z_range; order)
-SplinePSF(psf::DipoleSplinePSF, x_range::AbstractRange, y_range::AbstractRange; order::Integer=3) =
-    SplinePSF(_one_table(_for_dye(psf, nothing)), x_range, y_range; order)
+function _add_samples!(sum, w, spline)
+    for i in CartesianIndices(sum)
+        sum[i] += w * spline.itp(Tuple(i)...)
+    end
+    return sum
+end
 
 function Base.show(io::IO, psf::DipoleSplinePSF)
     size_um = map(ends -> round(ends[2] - ends[1], digits=2),

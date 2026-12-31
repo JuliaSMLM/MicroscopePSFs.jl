@@ -35,8 +35,9 @@ PSF models use the following normalization conventions:
 - **Camera images**: Images generated with `integrate_pixels` contain actual photon counts based on
   emitter.photons, which is the number of photons collected when the PSF integrates to 1
 - **Dyes with a direction**: From a PSF that draws any direction, a `DipoleSplinePSF` or a `VectorPSF` made without a
-  dipole, emitter.photons is what the dye would give if it turned freely. The image of a fixed dye holds between 0.7
-  and 1.3 times that, see [DipoleSplinePSF](psfs/dipolesplinepsf.md). A `VectorPSF` made with a dipole is normalized to it
+  dipole, emitter.photons counts as for a dye that turns freely. The image of a fixed dye is brighter or darker than that of
+  one that turns, by an amount that depends on the objective, the direction and the depth, see
+  [DipoleSplinePSF](psfs/dipolesplinepsf.md). A `VectorPSF` made with a dipole is normalized to that dipole
 - **Pixel values**: A pixel value is the PSF integrated over the pixel, times emitter.photons; see
   [Pixel Integration](interface.md)
 

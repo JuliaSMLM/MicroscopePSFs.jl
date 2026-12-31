@@ -419,7 +419,8 @@ handle its channels explicitly.
 - `registration`: One 2×3 matrix `[A t]` per channel, mapping absolute reference
   camera coordinates in microns to channel coordinates: `[xᵢ,yᵢ] = A*[x,y]+t`.
   It maps positions. A channel that is mirrored or turned against the reference sees
-  the direction of a dye mirrored or turned with it: apply `A` to `px` and `py` too.
+  the direction of a dye mirrored or turned with it: apply that reflection or rotation to
+  `px` and `py` too, without the magnification or shear that `A` may hold.
   Defaults to identity; absolute coordinates keep registration valid after crops.
 - `transmission`: Nonnegative fractions of the emitter's total photons; their
   sum must not exceed one beyond summation rounding. Defaults to equal splitting.

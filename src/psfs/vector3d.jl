@@ -250,13 +250,16 @@ supports_dipoles(psf::VectorPSF) = length(psf.vector_pupils) == 3
 
 # Files of 0.5.6 and older hold the field of the dye along z with the opposite sign. The image of a
 # dye that turns freely does not show it, but that of any one direction is made from these fields. In
-# the pupil the product of the fields of the dyes along z and x is |Tp|² sinθ cosθ cosϕ, times that
-# of an aberration with itself: on the side of positive kx it is positive.
+# the pupil the product of the field of z with that of x is |Tp|² sinθ cosθ* cosϕ, and with sinϕ for y,
+# times that of an aberration with itself. So every term of the sum has the sign of the field of z,
+# also past the critical angle, where cosθ is imaginary, and rounding cannot turn it.
 function _face_along_z!(pupils)
-    x, z = pupils[1], pupils[3]
-    center = (size(z.Ex.field, 2) + 1) / 2
+    x, y, z = pupils
+    center, step = (size(z.Ex.field, 1) + 1) / 2, kpixelsize(z)
     side = sum(CartesianIndices(z.Ex.field)) do I
-        (I[2] - center) * (_product(z.Ex.field[I], x.Ex.field[I]) + _product(z.Ey.field[I], x.Ey.field[I]))
+        kx, ky, kr2, _ = _vector_pupil_sample(I[2], I[1], center, step, kmax(z)^2)
+        with(other) = z.Ex.field[I] * conj(other.Ex.field[I]) + z.Ey.field[I] * conj(other.Ey.field[I])
+        real((kx * with(x) + ky * with(y)) * sqrt(complex(1 - kr2 * z.λ^2 / z.n_medium^2)))
     end
     if side < 0
         z.Ex.field .*= -1

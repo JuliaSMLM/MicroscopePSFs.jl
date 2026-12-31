@@ -129,9 +129,9 @@ draw many, make a [`DipoleSplinePSF`](dipolesplinepsf.md) from it. For a PSF mad
 the PSF's: `integrate_pixels` refuses another. A PSF that does not say which dipole it models, such as a `SplinePSF`
 made from a fixed one, gives its own image and a warning. An `Emitter3D` takes the orientation of the PSF.
 
-The two have different brightness. A PSF made with a dipole is normalized to it, so `photons` is the light in the
-image. One made without a dipole takes `photons` as what the dye would give if it turned freely, and the image of a
-fixed dye holds more or less, see [The light of a fixed dye](dipolesplinepsf.md#The-light-of-a-fixed-dye).
+The two have different brightness. A PSF made with a dipole is normalized to that dipole. One made without a dipole is
+normalized to a dye that turns freely, and the image of a fixed dye is brighter or darker than that, see
+[The light of a fixed dye](dipolesplinepsf.md#The-light-of-a-fixed-dye).
 
 The rotating dipole model represents a freely rotating fluorophore by calculating the incoherent sum of three orthogonal dipole orientations.
 

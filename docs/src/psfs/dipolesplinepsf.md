@@ -73,6 +73,9 @@ own with a direction needs one method:
 MicroscopePSFs.dipole_moments(e::MyEmitter) = DipoleMoments(e.direction; constraint=e.constraint)
 ```
 
+With `constraint=0` it turns freely, and any PSF draws it. Otherwise a PSF for which `supports_dipoles` is false throws. If a PSF
+type of your own draws directions in its own `integrate_pixels!`, give it the method `supports_dipoles(::MyPSF) = true`.
+
 `DipoleMoments(xx, yy, zz, xy, xz, yz)` takes the six moments themselves, for any other motion during the
 exposure. The z of a direction is the z of the emitter: from the coverslip into the sample. ``p`` and ``-p`` are
 the same dye.
@@ -85,34 +88,47 @@ one_direction = SplinePSF(psf, DipoleVector(1.0, 0.0, 1.0); constraint=0.9)
 
 ## The light of a fixed dye
 
-The photons of an emitter are what its dye would give if it turned freely. A dye along the axis of the
-objective sends another share of its light into it than one in the plane of the camera, and its image is that much
-brighter or darker. For a pupil without aberrations, light over that of a dye that turns freely:
+The photons of an emitter count as for a dye that turns freely. A dye along the axis of the objective sends another
+share of its light into it than one in the plane of the camera, and its image is that much brighter or darker. For a pupil
+without aberrations and a wavelength of 0.6 μm:
 
-| Objective and sample | Depth | In the plane | 45° | Along the axis |
-|:------|:---|:---|:---|:---|
-| NA 1.4, water | 0 | 0.92 | 1.04 | 1.17 |
-| NA 1.4, water | 0.6 μm | 1.01 | 1.00 | 0.99 |
-| NA 1.49, water | 0 | 0.88 | 1.06 | 1.24 |
-| NA 1.49, water | 0.6 μm | 1.00 | 1.00 | 1.00 |
-| NA 1.4, index 1.518 | any | 1.13 | 0.93 | 0.73 |
+| Objective and sample | Depth | Freely turning: light over `photons` | In the plane, over that | 45° | Along the axis |
+|:------|:---|:---|:---|:---|:---|
+| NA 1.2, water | any | 1 | 1.15 | 0.92 | 0.70 |
+| NA 1.4, water | 0 | 1 | 0.92 | 1.04 | 1.17 |
+| NA 1.4, water | 0.6 μm | 0.71 | 1.01 | 1.00 | 0.99 |
+| NA 1.49, water | 0 | 1 | 0.88 | 1.06 | 1.24 |
+| NA 1.49, water | 0.6 μm | 0.55 | 1.00 | 1.00 | 1.00 |
+| NA 1.4, index 1.518 | any | 1 | 1.13 | 0.93 | 0.73 |
 
-- `VectorPSF(nₐ, λ, dipole)` is normalized to its own dipole instead. The same `DipoleEmitter3D` therefore has two
-  brightnesses: `photons` there, and `photons` times the share above from a `DipoleSplinePSF` or a `VectorPSF` made
-  without a dipole.
-- Neither the polarization of the laser nor how strongly it excites a direction is in that number. Put them
-  into the photons of each emitter.
+The light in the image is `photons` times the third column times the one of the direction, less what falls outside the
+camera or the table. The third column is that of any `VectorPSF` with an NA above the index of the sample, which is normalized
+for a dye at the coverslip and collects less from deeper ones, see [Normalization](../conventions.md#Normalization).
+
+- `VectorPSF(nₐ, λ, dipole)` is normalized to its own dipole instead, at the coverslip. The same `DipoleEmitter3D` therefore
+  has another brightness there than from a `DipoleSplinePSF` or a `VectorPSF` made without a dipole.
+- Neither the polarization of the laser nor how strongly it excites a direction is in `photons`. Put them into the photons of
+  each emitter.
 - Nor is the change of what a dye emits in total close to the glass, which no PSF of this package holds.
 
 ## Accuracy, time and memory
 
-- For NA 1.4 and 1.49, dyes in water, wavelength 0.6 μm, lateral steps of 0.05 μm and pixels of 0.1 μm, images of
-  fixed dyes are within 0.2 percent of the brightest pixel with axial steps of 0.05 μm, and within 0.5
-  percent with 0.1 μm. Within 1.5 steps of the last plane the error grows, to 0.5 and 2 percent, as in a `SplinePSF`: let
-  the z range reach that much deeper than the emitters.
+- Images of 12 fixed directions were compared with those from the fields, at four places in a pixel and depths a quarter of
+  a step apart, for NA 1.2, 1.4 and 1.49 in water, wavelength 0.6 μm, lateral steps of 0.05 μm and pixels of 0.1 μm. The
+  largest difference, in percent of the brightest pixel, for tables that start at the coverslip and for ones that start
+  0.1 μm above it:
+
+| Axial step | Start | First 1.5 steps | Between | Last 1.5 steps |
+|:------|:---|:---|:---|:---|
+| 0.05 μm | coverslip | 0.3 | 0.3 | 0.5 |
+| 0.1 μm | coverslip | 0.5 | 0.3 | 1.9 |
+| 0.05 μm | above it | 0.6 | 0.3 | 0.5 |
+| 0.1 μm | above it | 3.0 | 2.2 | 1.9 |
+
+  A spline is least exact near its ends, that of a `SplinePSF` too. Let the z range start at 0, and reach 1.5 steps deeper than
+  the emitters.
 - An image of a fixed dye takes about twice the time of a `SplinePSF`.
-- The tables take the memory of the coefficients of six: 164 MB for 201×201×81 samples, 8 MB for the
-  81×81×21 of the default ranges.
+- The tables take the memory of the coefficients of six: 164 MB for 201×201×81 samples, 8 MB for 81×81×21.
 
 A `VectorPSF` made without a dipole draws emitters with a direction too, without tables, more than 200 times slower.
 

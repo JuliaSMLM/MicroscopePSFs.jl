@@ -45,8 +45,7 @@ function integrate_pixels(
     isempty(emitters) && return zeros(Float64, length(pixel_edges_y)-1, length(pixel_edges_x)-1)
     _check_depths(psf, emitters)
     
-    # Determine result type from first emitter (promotion will happen automatically)
-    T = _photon_result_type(typeof(emitters[1].photons))
+    T = _image_type(emitters)
     
     # Allocate result array for the full domain
     nx = length(pixel_edges_x) - 1

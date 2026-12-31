@@ -101,9 +101,9 @@ which promotes integer and rational inputs to floating point.
 - `constraint::T`: 1 for a dipole that is fixed (default), 0 for one that turns freely; set it with
   the keyword `constraint`. See [`DipoleMoments`](@ref)
 
-A PSF made for one dipole puts `photons` into the image. A PSF that draws any direction,
-[`supports_dipoles`](@ref), takes `photons` as what the dye would give if it turned freely, and the
-light in the image depends on the direction.
+A PSF made for one dipole is normalized to it. A PSF that draws any direction,
+[`supports_dipoles`](@ref), takes `photons` as for a dye that turns freely, and the light in the image
+depends on the direction.
 """
 mutable struct DipoleEmitter3D{T} <: AbstractEmitter
     x::T
@@ -216,7 +216,9 @@ struct DipoleMoments{T<:Real}
     yz::T
 
     function DipoleMoments{T}(xx::Real, yy::Real, zz::Real, xy::Real, xz::Real, yz::Real) where {T<:Real}
-        _check_moments(map(m -> Float64(_primal(m)), (xx, yy, zz, xy, xz, yz))...)
+        six = map(m -> float(_primal(m)), (xx, yy, zz, xy, xz, yz))
+        rounding = maximum(m -> Float64(eps(typeof(m))), six)
+        _check_moments(map(Float64, six)..., max(1e-6, 8 * rounding))
         return new{T}(xx, yy, zz, xy, xz, yz)
     end
 end
@@ -229,16 +231,21 @@ end
 function DipoleMoments(direction::DipoleVector; constraint::Real=1)
     _require_fixed_dipole(direction)
     _check_constraint(constraint)
-    T = float(promote_type(typeof(direction.px), typeof(constraint)))
+    # Double precision at least, so that a direction rounded to single or half keeps a trace of 1.
+    T = promote_type(Float64, typeof(direction.px), typeof(constraint))
     g, x, y, z = T(constraint), T(direction.px), T(direction.py), T(direction.pz)
-    free = (1 - g) / 3
-    return DipoleMoments{T}(
-        g * x^2 + free, g * y^2 + free, g * z^2 + free, g * x * y, g * x * z, g * y * z)
+    free, fixed = (1 - g) / 3, g / (x^2 + y^2 + z^2)
+    return DipoleMoments{T}(fixed * x^2 + free, fixed * y^2 + free, fixed * z^2 + free,
+        fixed * x * y, fixed * x * z, fixed * y * z)
 end
+
+# Whether the moments are those of a dye that turns freely, which has no direction.
+_turns_freely(m::DipoleMoments) = all(d -> abs(_primal(d)) <= 1e-6,
+    (m.xx - 1 / 3, m.yy - 1 / 3, m.zz - 1 / 3, m.xy, m.xz, m.yz))
 
 # Averages of products of the components of unit vectors: their trace is 1, and no combination of
 # directions has a negative average square, so no principal minor is negative.
-function _check_moments(xx, yy, zz, xy, xz, yz; tolerance=1e-6)
+function _check_moments(xx, yy, zz, xy, xz, yz, tolerance)
     all(isfinite, (xx, yy, zz, xy, xz, yz)) && abs(xx + yy + zz - 1) <= tolerance &&
         min(xx, yy, zz) >= -tolerance &&
         min(xx * yy - xy^2, xx * zz - xz^2, yy * zz - yz^2) >= -tolerance &&
@@ -256,8 +263,8 @@ How the dye of `emitter` is turned: its [`DipoleMoments`](@ref), or `nothing` fo
 freely, as every emitter does that has no method of its own.
 
 `integrate_pixels` asks this of every emitter, and draws one that has moments with the image of its own
-direction where the PSF can, see [`supports_dipoles`](@ref). An emitter type of your own that has a
-direction needs one method:
+direction where the PSF can, see [`supports_dipoles`](@ref). Any other PSF accepts only the moments of a
+dye that turns freely. An emitter type of your own that has a direction needs one method:
 
 ```julia
 MicroscopePSFs.dipole_moments(e::MyEmitter) = DipoleMoments(e.direction; constraint=e.constraint)

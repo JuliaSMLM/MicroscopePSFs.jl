@@ -16,6 +16,26 @@ end
 MicroscopePSFs.dipole_moments(e::TurnedEmitter) =
     iszero(e.constraint) ? nothing : DipoleMoments(e.direction; constraint = e.constraint)
 
+# As the manual writes it, with a constraint of another number type.
+struct ManualEmitter{T} <: SMLMData.AbstractEmitter
+    x::Float64
+    y::Float64
+    z::Float64
+    photons::Float64
+    direction::DipoleVector{Float64}
+    constraint::T
+end
+MicroscopePSFs.dipole_moments(e::ManualEmitter) = DipoleMoments(e.direction; constraint = e.constraint)
+
+# PSF types of another package that integrate their own pixels: one image for all, or one for each.
+struct OwnPixelsPSF <: AbstractPSF end
+struct OwnDirectionsPSF <: AbstractPSF end
+MicroscopePSFs.supports_dipoles(::OwnDirectionsPSF) = true
+function MicroscopePSFs.integrate_pixels!(result::AbstractMatrix{T}, ::Union{OwnPixelsPSF,OwnDirectionsPSF},
+        x::AbstractVector, y::AbstractVector, e::SMLMData.AbstractEmitter; threaded = true, sampling = 2) where {T<:Real}
+    return result .= integrate_pixels(GaussianPSF(0.13), x, y, Emitter2D(e.x, e.y, e.photons); sampling)
+end
+
 @testset "Dyes with a direction" verbose = true begin
     M = MicroscopePSFs
     six(m) = (m.xx, m.yy, m.zz, m.xy, m.xz, m.yz)
@@ -42,7 +62,12 @@ MicroscopePSFs.dipole_moments(e::TurnedEmitter) =
             @test DipoleMoments(six(m)...) == m
             @test all(isapprox.(six(DipoleMoments(DipoleVector(-p.px, -p.py, -p.pz); constraint = g)), six(m)))
         end
-        @test DipoleMoments(DipoleVector(1.0f0, 0.0f0, 0.0f0)) isa DipoleMoments{Float32}
+        # A direction rounded to single or half precision has moments in double, of trace 1.
+        for T in (Float16, Float32), p in directions(5)
+            m = DipoleMoments(DipoleVector{T}(p.px, p.py, p.pz); constraint = T(0.5))
+            @test m isa DipoleMoments{Float64} && m.xx + m.yy + m.zz ≈ 1
+            @test DipoleMoments(T.(six(m))...) isa DipoleMoments{T}
+        end
         @test DipoleMoments(DipoleVector{Int}(0, 0, 1)) isa DipoleMoments{Float64}
         @test DipoleMoments(1, 0, 0, 0, 0, 0) == DipoleMoments(DipoleVector(1.0, 0.0, 0.0))
         @test DipoleMoments(0.5, 0.5, 0.0, 0.0, 0.0, 0.0).zz == 0
@@ -112,6 +137,44 @@ MicroscopePSFs.dipole_moments(e::TurnedEmitter) =
         @test_throws r"not the PSF's" integrate_pixels(fixed, small, TurnedEmitter(0.5, 0.5, 0.1, 100.0, e.direction, 0.5))
         @test_throws r"not the PSF's" integrate_pixels(
             fixed, small, TurnedEmitter(0.5, 0.5, 0.1, 100.0, DipoleVector(0.0, 1.0, 0.0), 1.0))
+        # In every precision the dipole of the PSF is its own, and one 1.04e-3 rad from it is not.
+        for T in (Float16, Float32, Float64)
+            own = DipoleEmitter3D{T}(0.5, 0.5, 0.12, 100, DipoleVector(1.0, 2.0, 3.0))
+            alone = VectorPSF(1.2, 0.6, own.dipole; grid_size = 16)
+            @test integrate_pixels(alone, small, own) ≈ integrate_pixels(alone, small, Emitter3D{T}(0.5, 0.5, 0.12, 100))
+        end
+        for T in (Float32, Float64), (sine, right) in ((0.00096, true), (0.00104, false))
+            near = DipoleEmitter3D(T(0.5), T(0.5), T(0.1), T(100), T(1), T(sine), T(0))
+            right ? (@test sum(integrate_pixels(fixed, small, near)) > 0) :
+                @test_throws r"not the PSF's" integrate_pixels(fixed, small, near)
+        end
+    end
+
+    @testset "A direction is never dropped" begin
+        d = DipoleVector(1.0, 0.0, 1.0)
+        dye(x, g) = ManualEmitter(x, 0.5, 0.1, 100.0, d, g)
+        small = IdealCamera(10, 10, 0.1)
+        # Also by a PSF type with its own pixels, and where the emitter is out of reach of the camera.
+        for x in (0.5, 5.0), list in (identity, e -> [e])
+            @test_throws r"one image for every dye" integrate_pixels(OwnPixelsPSF(), small, list(dye(x, 1.0)))
+            @test_throws r"one image for every dye" integrate_pixels(GaussianPSF(0.13), small, list(dye(x, 1.0)); support = 0.3)
+            @test integrate_pixels(OwnDirectionsPSF(), small, list(dye(x, 1.0))) ==
+                integrate_pixels(OwnPixelsPSF(), small, list(Emitter3D(x, 0.5, 0.1, 100.0)))
+            # Moments of a dye that turns freely are no direction.
+            @test @test_logs(integrate_pixels(GaussianPSF(0.13), small, list(dye(x, 0.0)))) ==
+                integrate_pixels(GaussianPSF(0.13), small, list(Emitter3D(x, 0.5, 0.1, 100.0)))
+        end
+        @test_logs (:warn, r"does not say which dipole") integrate_pixels(OwnPixelsPSF(), small, DipoleEmitter3D(0.5, 0.5, 0.1, 100.0, d))
+        @test_logs integrate_pixels(GaussianPSF(0.13), small, DipoleEmitter3D(0.5, 0.5, 0.1, 100.0, d; constraint = 0))
+        # An emitter type of another package has the image of the DipoleEmitter3D of the same direction.
+        for psf in (free, tables, quiet(() -> PlanePSF(tables; dz = 0.05))), g in (0.3, 1.0)
+            right = integrate_pixels(psf, small, DipoleEmitter3D(0.5, 0.5, 0.1, 100.0, d; constraint = g))
+            @test integrate_pixels(psf, small, dye(0.5, g)) ≈ right
+            @test integrate_pixels(psf, small, TurnedEmitter(0.5, 0.5, 0.1, 100.0, d, g)) ≈ right
+            plain = Emitter3D(0.4, 0.6, 0.1, 100.0)
+            @test integrate_pixels(psf, small, [plain, dye(0.5, g)]) ≈ right + integrate_pixels(psf, small, plain)
+            @test apart(integrate_pixels(psf, small, Emitter3D(0.5, 0.5, 0.1, 100.0)), right) > 0.05
+        end
     end
 
     @testset "Images from the fields" begin
@@ -249,6 +312,27 @@ MicroscopePSFs.dipole_moments(e::TurnedEmitter) =
         made, single = quiet(() -> (DipoleSplinePSF(small; lateral_step = 0.1), SplinePSF(small; lateral_step = 0.1)))
         @test (made.x_range, made.y_range, made.z_range) == (single.x_range, single.y_range, single.z_range)
         @test occursin("6 tables of 41×41×21", sprint(show, made))
+        # One table from a plane of the six is dark where the one from the six is.
+        ranges = (-1.0:0.1:1.0, -1.0:0.1:1.0)
+        for z in (0.0:0.05:0.8, 0.05:0.05:0.8, -0.1:0.05:0.4)
+            a = quiet(() -> SplinePSF(tables, ranges..., z))
+            for (dz, b) in ((0.0, quiet(() -> SplinePSF(PlanePSF(tables; dz = 0.0), ranges..., z))),
+                    (0.0, quiet(() -> SplinePSF(one, ranges..., z))))
+                @test (a.z_min, a.z_max, a.coverslip) == (b.z_min, b.z_max, b.coverslip)
+                @test all(a(0.1, 0.05, u) ≈ b(0.1, 0.05, u) for u in -0.03:0.01:0.8)
+            end
+            @test a(0.0, 0.0, 0.52) == 0 && a.z_max <= 0.5 + 1.0e-9
+        end
+        moved = quiet(() -> SplinePSF(PlanePSF(tables; dz = 0.1), ranges..., 0.0:0.05:0.8))
+        @test moved(0.1, 0.0, 0.2) ≈ tables(0.1, 0.0, 0.3) rtol = 5.0e-3
+        @test moved(0.0, 0.0, 0.42) == 0
+        @test SplinePSF(tables, ranges...)(0.1, 0.2) ≈ SplinePSF(one, ranges...)(0.1, 0.2)
+        # Pixel centers take the coefficients in reach, not a plane of the whole table.
+        wide = DipoleSplinePSF(small, -4.0:0.1:4.0, -4.0:0.1:4.0, 0.0:0.1:0.3)
+        dye, few = DipoleEmitter3D(0.4, 0.4, 0.1, 1.0, p), IdealCamera(8, 8, 0.1)
+        bytes() = @allocated integrate_pixels(wide, few, dye; sampling = 1)
+        bytes()
+        @test bytes() < sizeof(Float64) * 81^2
         @test_throws ArgumentError dipole_fields(tables, 0.0, 0.0, 0.1)
         @test_throws ArgumentError FourPiPSF(tables, tables)
     end
@@ -274,6 +358,9 @@ MicroscopePSFs.dipole_moments(e::TurnedEmitter) =
         for order in ((1, 4, 5, 2, 6, 3), (4, 5, 6, 1, 2, 3))
             @test_throws r"not products of the fields" DipoleSplinePSF(stacks[:, :, :, collect(order)], x, y, z)
         end
+        # Three products that fit in pairs and not together: along (1, 1, 1) the intensity would be negative.
+        three = zeros(size(stacks)); three[:, :, :, 1:3] .= 1 / 3; three[:, :, :, 4:6] .= -0.3
+        @test_throws r"not products of the fields" DipoleSplinePSF(three, x, y, z)
         broken = copy(stacks); broken[3, 3, 3, 2] = NaN
         @test_throws r"not finite" DipoleSplinePSF(broken, x, y, z)
         @test_logs (:warn, r"density per μm²") DipoleSplinePSF(100 .* stacks, x, y, z)
@@ -294,6 +381,9 @@ MicroscopePSFs.dipole_moments(e::TurnedEmitter) =
             h5open(joinpath(dir, "six.h5")) do file
                 @test sort(keys(file["data"])) == ["xx", "xy", "xz", "yy", "yz", "zz"]
             end
+            damaged = save_psf(joinpath(dir, "damaged.h5"), coarse)
+            h5open(file -> (file["data/xy"][4, 4, 4] = NaN), damaged, "r+")
+            @test_throws r"not finite" load_psf(damaged)
             channels = MultiChannelPSF(; channels = [coarse, coarse])
             loaded = load_psf(save_psf(joinpath(dir, "two.h5"), channels))
             @test loaded.channels[2](0.1, 0.2, 0.3) ≈ coarse(0.1, 0.2, 0.3)
@@ -324,6 +414,21 @@ MicroscopePSFs.dipole_moments(e::TurnedEmitter) =
                 reversed.vector_pupils[3].Ey.field .*= -1
                 @test same(load_psf(save_psf(joinpath(dir, "free.h5"), reversed)), psf)
             end
+            # Pupils that pass only light past the critical angle, or along one axis, tell the sign too.
+            for N in (16, 17, 24, 48, 64), na in (1.2, 1.49), open in (
+                    (i, j) -> na < 1.33 || 1.33 < na * hypot(i, j) <= na, (i, j) -> abs(i) < 1.0e-9 || N == 16, (i, j) -> abs(j) < 1.0e-9 || N == 16)
+                u = range(-1, 1; length = N)
+                base = PupilFunction(na, 0.6, 1.33, ComplexF64[open(i, j) * cis(3i * j) for j in u, i in u])
+                iszero(base.field) && continue
+                psf = VectorPSF(na, 0.6; base_pupil = base)
+                reversed = deepcopy(psf)
+                reversed.vector_pupils[3].Ex.field .*= -1
+                reversed.vector_pupils[3].Ey.field .*= -1
+                M._face_along_z!(reversed.vector_pupils)
+                @test same(reversed, psf)
+                M._face_along_z!(reversed.vector_pupils)
+                @test same(reversed, psf)
+            end
         end
     end
 
@@ -343,6 +448,27 @@ MicroscopePSFs.dipole_moments(e::TurnedEmitter) =
                 slope = ForwardDiff.gradient(loss, edge)
                 @test all(isfinite, slope) && !iszero(slope[7])
                 edge[7] == 1 && @test !iszero(slope[4])
+            end
+        end
+    end
+
+    @testset "Derivatives of the direction alone" begin
+        # The emitter keeps its position and photons in Float64, alone and in a list with others.
+        near = VectorPSF(1.4, 0.6; grid_size = 32)
+        direction = DipoleVector(1.0, 0.0, 1.0)
+        plain = Emitter3D(1.0, 0.9, 0.2, 100.0)
+        weights = [sin(i + 2j) for i in 1:20, j in 1:20]
+        for psf in (tables, near)
+            for image in (g -> integrate_pixels(psf, camera, ManualEmitter(1.02, 0.97, 0.2, 100.0, direction, g)),
+                    g -> integrate_pixels(psf, camera, [plain, ManualEmitter(1.02, 0.97, 0.2, 100.0, direction, g)]),
+                    g -> integrate_pixels(psf, camera, [ManualEmitter(1.02, 0.97, 0.2, 100.0, direction, g), plain]),
+                    g -> integrate_pixels(psf, camera, [plain, DipoleEmitter3D(1.02, 0.97, 0.2, 100.0, direction; constraint = g)]))
+                # The image is linear in the constraint, so its slope is a difference, at the ends too.
+                slope = sum(weights .* (image(1.0) - image(0.0)))
+                for g in (0.0, 0.5, 1.0)
+                    @test ForwardDiff.derivative(g -> sum(weights .* image(g)), g) ≈ slope rtol = 1.0e-9
+                end
+                @test eltype(image(0.5)) == Float64
             end
         end
     end

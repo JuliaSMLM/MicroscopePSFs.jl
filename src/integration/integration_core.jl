@@ -221,6 +221,7 @@ function _check_dipole(psf::AbstractPSF, emitter::AbstractEmitter, own::DipoleMo
     supports_dipoles(psf) && return nothing
     model = _psf_dipole(psf)
     if ismissing(model) || isnothing(model)
+        _turns_freely(own) && return nothing
         emitter isa DipoleEmitter3D || throw(ArgumentError("This emitter has a direction, and this " *
             "PSF has one image for every dye. Use a VectorPSF made without a dipole, or a " *
             "DipoleSplinePSF made from it"))
@@ -230,19 +231,33 @@ function _check_dipole(psf::AbstractPSF, emitter::AbstractEmitter, own::DipoleMo
             "without a dipole, or a DipoleSplinePSF made from it" _id = (:dipole, objectid(psf)) maxlog = 1
         return nothing
     end
-    # The average square of the component across the PSF's dipole p, 1 - pᵀMp: the squared sine of the
-    # angle between two fixed dipoles, whichever ends they show, and more for one that wobbles. An
-    # angle of 1e-3, more than a rounded orientation has, moves an image by 0.1 percent of its peak.
-    M = map(m -> Float64(_primal(m)), (own.xx, own.yy, own.zz, own.xy, own.xz, own.yz))
+    # The average square of the component across the PSF's dipole p: the squared sine of the angle
+    # between two fixed dipoles, whichever ends they show, and more for one that wobbles. An angle of
+    # 1e-3, more than a rounded orientation has, moves an image by 0.1 percent of its peak.
+    xx, yy, zz, xy, xz, yz = map(m -> Float64(_primal(m)), (own.xx, own.yy, own.zz, own.xy, own.xz, own.yz))
     p = map(c -> Float64(_primal(c)), (model.px, model.py, model.pz))
-    across = 1 - (M[1] * p[1]^2 + M[2] * p[2]^2 + M[3] * p[3]^2 +
-        2 * (M[4] * p[1] * p[2] + M[5] * p[1] * p[3] + M[6] * p[2] * p[3]))
+    x², y², z² = p .^ 2
+    across = (xx * (y² + z²) + yy * (x² + z²) + zz * (x² + y²) -
+        2 * (xy * p[1] * p[2] + xz * p[1] * p[3] + yz * p[2] * p[3])) / (x² + y² + z²)
     across <= 1.000001e-6 || throw(ArgumentError(
         "The emitter's dipole" * (emitter isa DipoleEmitter3D ? " $((emitter.dipole.px,
             emitter.dipole.py, emitter.dipole.pz)) with constraint $(emitter.constraint)" : "") *
         " is not the PSF's, which is fixed along $p, and the image is the PSF's. Use a VectorPSF made " *
         "without a dipole, or a DipoleSplinePSF made from it"))
     return nothing
+end
+
+# Element type of the image of an emitter: that of its photons, or one that also holds the derivatives
+# of its direction. The first of several emitters sets the precision for all.
+_image_type(emitter::AbstractEmitter) =
+    _image_type(_photon_result_type(typeof(emitter.photons)), dipole_moments(emitter))
+_image_type(::Type{T}, moments) where {T} = T
+_image_type(::Type{T}, ::DipoleMoments{S}) where {T,S} = _with_derivatives(T, S)
+_with_derivatives(::Type{T}, ::Type{S}) where {T,S} = S <: AbstractFloat ? T : promote_type(T, S)
+function _image_type(emitters::AbstractVector)
+    T = _image_type(first(emitters))
+    isconcretetype(eltype(emitters)) && return T
+    return foldl((T, e) -> _with_derivatives(T, _image_type(e)), emitters; init=T)
 end
 
 # The PSF as the dye of one emitter sees it: itself where it has one image for all.

@@ -277,7 +277,10 @@ function integrate_pixels(
     sampling::Union{Nothing,Integer}=nothing,
     threaded::Bool=true
 )
-    T = _photon_result_type(typeof(emitter.photons))
+    # Here too, for an emitter out of reach of every pixel and for a PSF type with its own
+    # `integrate_pixels!`.
+    _check_dipole(psf, emitter)
+    T = _image_type(emitter)
     
     # Get pixel indices for the support region
     i_range, j_range = get_pixel_indices(pixel_edges_x, pixel_edges_y, emitter, support)
