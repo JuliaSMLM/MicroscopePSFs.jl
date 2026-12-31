@@ -69,9 +69,9 @@ _in_plane(f::F, p::PlanePSF, x, y, z, focus) where {F} =
 _lateral_scale(p::PlanePSF) = _lateral_scale(p.psf)
 _is_table(p::PlanePSF) = _is_table(p.psf)
 _table_step(p::PlanePSF) = _table_step(p.psf)
-_has_exact_pixels(p::PlanePSF, z::Real) = _has_exact_pixels(p.psf, z + p.dz)
-_exact_pixels!(result, p::PlanePSF, edges_x, edges_y, x₀, y₀, z::Real) =
-    _exact_pixels!(result, p.psf, edges_x, edges_y, x₀, y₀, z + p.dz)
+_has_exact_pixels(p::PlanePSF, z::Real, mix::Vararg{Real}) = _has_exact_pixels(p.psf, z + p.dz, mix...)
+_exact_pixels!(result, p::PlanePSF, edges_x, edges_y, x₀, y₀, z::Real, mix::Vararg{Real,N}) where {N} =
+    _exact_pixels!(result, p.psf, edges_x, edges_y, x₀, y₀, z + p.dz, mix...)
 _lowest_depth(p::PlanePSF) = _lowest_depth(p.psf)
 _check_table_depth(p::PlanePSF, emitter::AbstractEmitter, dz=0) =    # a plane needs a z
     has_z_coordinate(emitter) ? _check_table_depth(p.psf, emitter, dz + p.dz) : nothing

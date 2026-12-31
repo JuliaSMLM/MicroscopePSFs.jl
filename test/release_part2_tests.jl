@@ -14,7 +14,7 @@ MicroscopePSFs.dipole_fields(p::CachedReviewPSF, x::Real, y::Real, z::Real) = p.
     scalar = ScalarPSF(1.2, 0.68, 1.33)
 
     @testset "I6 file format compatibility" begin
-        @test M.IO_VERSION == v"1.1.0"
+        @test M.IO_VERSION == v"1.2.0"
         @test M.MIN_SUPPORTED_VERSION == v"1.0.0"
         @test_logs min_level=warn M._check_version_compatibility("1.1.0")
     end

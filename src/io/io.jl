@@ -13,7 +13,7 @@ Key functions:
 
 # Constants
 const _H5Parent = Union{HDF5.File, HDF5.Group}
-const IO_VERSION = v"1.1.0"  # Version of the I/O system
+const IO_VERSION = v"1.2.0"  # Version of the I/O system
 const MIN_SUPPORTED_VERSION = v"1.0.0"  # Minimum supported version
 
 # Main interface functions
@@ -123,6 +123,12 @@ function _resolve_psf_type(type_str::AbstractString)
             "expected a MicroscopePSFs type name such as \"SplinePSF\""))
     end
     return getfield(MicroscopePSFs, sym)
+end
+
+# Version of the file that holds `parent`, which may be a PSF inside another.
+function _io_file_version(parent::_H5Parent)
+    attrs = attributes(HDF5.root(parent))
+    return haskey(attrs, "io_version") ? VersionNumber(read(attrs["io_version"])) : MIN_SUPPORTED_VERSION
 end
 
 # Version compatibility check

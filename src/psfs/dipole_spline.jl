@@ -1,118 +1,119 @@
-# Images of dyes with a direction: a PSF as one dye sees it, and the six tables that draw any direction.
+# Images of dyes with a direction: from the fields of a PSF that has them, and from six tables.
 
 # The image of a dye is `3 Σ M_ab Re(E_a ⋅ E_b')` over the axes a and b, with E_a the field of a dye
 # along a and M the second moments of its direction. The six different products are images of the
 # microscope alone. Their weights, in the order xx, yy, zz, xy, xz, yz:
 _mixing(m::DipoleMoments) = (3m.xx, 3m.yy, 3m.zz, 6m.xy, 6m.xz, 6m.yz)
-const _FREE = (1.0, 1.0, 1.0)    # a dye that turns freely has M = I/3
+const _FREE = (1.0, 1.0, 1.0)    # a dye that turns freely has M = I/3, and needs the first three only
 
-_DyeView(psf::P, mix::NTuple{N,W}) where {P<:AbstractPSF,N,W<:Real} = _DyeView{_psf_float(psf),P,N,W}(psf, mix)
-
-_for_dye(psf::Union{VectorPSF,AnalyzerPSF,FourPiPSF}, moments::DipoleMoments) =
-    supports_dipoles(psf) ? _DyeView(psf, _mixing(moments)) : psf
-_for_dye(psf::DipoleSplinePSF, moments::DipoleMoments) = _DyeView(psf, _mixing(moments))
-_for_dye(psf::DipoleSplinePSF, ::Nothing) = _DyeView(psf, _FREE)
-# A plane shifts the depth of tables, and turns the phase of fields.
-_for_dye(p::PlanePSF, moments::Union{Nothing,DipoleMoments}) = !supports_dipoles(p) ? p :
-    _is_table(p) ? PlanePSF(_for_dye(p.psf, moments); dz=p.dz) :
-    isnothing(moments) ? p : _DyeView(p, _mixing(moments))
+# The weights that pixel integration passes on after the depth of an emitter: none where the PSF has one
+# image for every dye, or the dye no direction.
+_dye_weights(::AbstractPSF, ::Nothing) = ()
+_dye_weights(psf::Union{VectorPSF,PlanePSF,AnalyzerPSF,FourPiPSF,DipoleSplinePSF}, moments::DipoleMoments) =
+    supports_dipoles(psf) ? _mixing(moments) : ()
+function _dye_weights(psf::AbstractPSF, moments::DipoleMoments)
+    supports_dipoles(psf) && !_turns_freely(moments) && throw(ArgumentError("supports_dipoles is true for " *
+        "$(nameof(typeof(psf))), and it has no integrate_pixels! of its own that draws a direction"))
+    return ()
+end
 
 # --- From the fields of a PSF that has them ---
 
-_lateral_scale(p::_DyeView) = _lateral_scale(p.psf)
-_lateral_limits(p::_DyeView) = _lateral_limits(p.psf)
-_separates(p::_DyeView, z::Real) = _separates(p.psf, z)
-
 _product(a, b) = real(a) * real(b) + imag(a) * imag(b)
-# Rounding may leave a dark place below zero, which an intensity is not.
 _mixed_light(mix, (X, Y, Z)) = map(X, Y, Z) do a, b, c
     mix[1] * abs2(a) + mix[2] * abs2(b) + mix[3] * abs2(c) +
         mix[4] * _product(a, b) + mix[5] * _product(a, c) + mix[6] * _product(b, c)
 end
-(p::_DyeView)(x::Real, y::Real, z::Real) =
-    _nonnegative(sum(_mixed_light(p.mix, dipole_fields(p.psf, x, y, z))), 0.0)
-_separable_grid(::typeof(_intensity), p::_DyeView, xs, ys, z::Real) = _nonnegative.(
-    dropdims(sum(_mixed_light(p.mix, _dipole_field_grids(p.psf, xs, ys, z)); dims=3); dims=3), 0.0)
+# Rounding may leave a dark place below zero, which an intensity is not.
+_light_at(psf, x, y, z, mix) = _nonnegative(sum(_mixed_light(mix, dipole_fields(psf, x, y, z))), 0.0)
+_light_on_grid(psf, xs, ys, z, mix) = _nonnegative.(
+    dropdims(sum(_mixed_light(mix, _dipole_field_grids(psf, xs, ys, z)); dims=3); dims=3), 0.0)
+
+const _HasFields = Union{VectorPSF,AnalyzerPSF,FourPiPSF}
+_intensity(psf::_HasFields, x::Real, y::Real, z::Real, mix::Vararg{Real,6}) = _light_at(psf, x, y, z, mix)
+_separates(psf::_HasFields, z::Real, ::Vararg{Real,6}) = _separates(psf, z)
+_separable_grid(::typeof(_intensity), psf::_HasFields, xs, ys, z::Real, mix::Vararg{Real,6}) =
+    _light_on_grid(psf, xs, ys, z, mix)
+
+# A plane shifts the depth of tables, and turns the phase of fields.
+_intensity(p::PlanePSF, x::Real, y::Real, z::Real, mix::Vararg{Real,6}) = _is_table(p) ?
+    _intensity(p.psf, x, y, _float_coordinate(z) + p.dz, mix...) : _light_at(p, x, y, z, mix)
+_separates(p::PlanePSF, z::Real, mix::Vararg{Real,6}) = _separates(p.psf, z, mix...)
+_separable_grid(f::typeof(_intensity), p::PlanePSF, xs, ys, z::Real, mix::Vararg{Real,6}) = _is_table(p) ?
+    _separable_grid(f, p.psf, xs, ys, _float_coordinate(z) + p.dz, mix...) : _light_on_grid(p, xs, ys, z, mix)
 
 # --- From six tables ---
 
 # What pixel integration and a plane ask of a table.
 supports_dipoles(::DipoleSplinePSF) = true
 _is_table(::DipoleSplinePSF) = true
-_is_table(::_TableView) = true
 _lateral_scale(psf::DipoleSplinePSF) = 2 * min(abs(step(psf.x_range)), abs(step(psf.y_range)))
 _lateral_limits(psf::DipoleSplinePSF) =
     _table_limits(psf.x_min, psf.x_max), _table_limits(psf.y_min, psf.y_max)
 _coverslip(psf::DipoleSplinePSF) = Float64(psf.coverslip)
 _table_step(psf::DipoleSplinePSF) = Float64(step(psf.z_range))
 # One table made from the six is that of a dye that turns freely.
-_table_source(psf::DipoleSplinePSF) = _table_source(_one_table(_for_dye(psf, nothing)))
+_table_source(psf::DipoleSplinePSF) = _table_source(_one_table(psf, _FREE...))
 
-(psf::DipoleSplinePSF)(x::Real, y::Real, z::Real) = _for_dye(psf, nothing)(x, y, z)
+amplitude(::DipoleSplinePSF, ::Real, ::Real, ::Real) = _no_amplitude()
+_check_amplitude_integration(::DipoleSplinePSF, support) = _no_amplitude()
+_no_amplitude() = throw(ArgumentError(
+    "A DipoleSplinePSF holds intensities and has no field; use the VectorPSF it was made from"))
 
-_mixed_splines(p::_TableView{T,P,N}) where {T,P,N} = ntuple(k -> p.psf.splines[k], Val(N))
+(psf::DipoleSplinePSF)(x::Real, y::Real, z::Real) = _intensity(psf, x, y, z, _FREE...)
 
-function (p::_TableView)(x::Real, y::Real, z::Real)
+function _intensity(psf::DipoleSplinePSF, x::Real, y::Real, z::Real, mix::Vararg{Real,N}) where {N}
     isfinite(x) && isfinite(y) && isfinite(z) || return NaN
-    psf = p.psf
     if _off_table(x, psf.x_min, psf.x_max) || _off_table(y, psf.y_min, psf.y_max) ||
        _off_table(z, psf.z_min, psf.z_max)
         return zero(Float64)
     end
-    grid = first(psf.splines)
-    y = _off_the_end(y, grid, 1, psf.y_min, psf.y_max)
-    x = _off_the_end(x, grid, 2, psf.x_min, psf.x_max)
-    z = _off_the_end(z, grid, 3, psf.z_min, psf.z_max)
+    y = _off_the_end(y, psf.spline, 1, psf.y_min, psf.y_max)
+    x = _off_the_end(x, psf.spline, 2, psf.x_min, psf.x_max)
+    z = _off_the_end(z, psf.spline, 3, psf.z_min, psf.z_max)
     # The products of two axes are negative in places, so only their sum is cut at zero.
-    return _nonnegative(sum(map((w, spline) -> w * spline(y, x, z), p.mix, _mixed_splines(p))), 0.0)
+    return _nonnegative(sum(ntuple(n -> mix[n] * psf.spline(y, x, z, n), Val(N))), 0.0)
 end
 
-# The coefficients of several tables of one grid. An image is a sum over coefficients, so the tables
-# are mixed where these are summed over depth, once per emitter, and the sums over y and x are those
-# of one table.
-struct _MixedCoefficients{N,C,W}
-    tables::NTuple{N,C}
-    mix::NTuple{N,W}
-end
-_MixedCoefficients(p::_TableView) =
-    _MixedCoefficients(map(Interpolations.coefficients, _mixed_splines(p)), p.mix)
-
-function _coefficient_plane(coefs::_MixedCoefficients{N,C,W}, rows, columns,
-        z::Interpolations.WeightedIndex) where {N,C,W}
+# An image is a sum over coefficients, so the products are mixed where these are summed over depth, once
+# per emitter, and the sums over y and x are those of one table. The coefficients of all are one array:
+# with an array for each, Enzyme's forward mode fails.
+function _coefficient_plane(coefs::AbstractArray{<:Any,4}, rows, columns, z::Interpolations.WeightedIndex,
+        mix::Vararg{Real,N}) where {N}
     weights = _weights(z)
-    T = promote_type(eltype(C), eltype(weights), W)
+    T = promote_type(eltype(coefs), eltype(weights), map(typeof, mix)...)
     plane = zeros(T, length(rows), length(columns))
-    for (table, w) in zip(coefs.tables, coefs.mix)
-        _add_plane!(plane, table, map(v -> w * v, weights), rows, columns, _touched(z))
-    end
-    return plane
-end
-function _add_plane!(plane, table, weights, rows, columns, depths)
-    for (c, k) in enumerate(columns)
-        slices = map(m -> view(table, rows, k, m), depths)
-        @inbounds @simd for r in axes(plane, 1)
-            plane[r, c] += _weighted_sum(weights, slices, r)
+    for n in 1:N
+        mixed = map(w -> mix[n] * w, weights)
+        for (c, k) in enumerate(columns)
+            slices = map(m -> view(coefs, rows, k, m, n), _touched(z))
+            @inbounds @simd for r in axes(plane, 1)
+                plane[r, c] += _weighted_sum(mixed, slices, r)
+            end
         end
     end
     return plane
 end
 
-_has_exact_pixels(::_TableView, z::Real) = true
-_exact_pixels!(result, p::_TableView, edges_x, edges_y, x₀, y₀, z::Real) =
-    _table_pixels!(result, p.psf, first(p.psf.splines), _MixedCoefficients(p), 0.0,
-        edges_x, edges_y, x₀, y₀, z)
+_has_exact_pixels(::DipoleSplinePSF, z::Real, ::Vararg{Real}) = true
+_exact_pixels!(result, psf::DipoleSplinePSF, edges_x, edges_y, x₀, y₀, z::Real) =
+    _exact_pixels!(result, psf, edges_x, edges_y, x₀, y₀, z, _FREE...)
+_exact_pixels!(result, psf::DipoleSplinePSF, edges_x, edges_y, x₀, y₀, z::Real, w::Real, mix::Vararg{Real,N}) where {N} =
+    _table_pixels!(result, psf, psf.spline, Interpolations.coefficients(psf.spline), 0.0,
+        edges_x, edges_y, x₀, y₀, (z,), w, mix...)
 
-_separates(::_TableView, ::Real) = true
-function _separable_grid(::typeof(_intensity), p::_TableView, xs, ys, z::Real)
-    psf = p.psf
-    grid, dark = first(psf.splines), _off_table(z, psf.z_min, psf.z_max)
-    x = _axis_weights(grid, 2, xs, psf.x_min, psf.x_max)
-    y = _axis_weights(grid, 1, ys, psf.y_min, psf.y_max)
-    depth = only(_axis_weights(grid, 3, (z,), psf.z_min, psf.z_max))
+_separates(::DipoleSplinePSF, ::Real, ::Vararg{Real}) = true
+_separable_grid(f::typeof(_intensity), psf::DipoleSplinePSF, xs, ys, z::Real) =
+    _separable_grid(f, psf, xs, ys, z, _FREE...)
+function _separable_grid(::typeof(_intensity), psf::DipoleSplinePSF, xs, ys, z::Real, w::Real, mix::Vararg{Real,N}) where {N}
+    coefs, dark = Interpolations.coefficients(psf.spline), _off_table(z, psf.z_min, psf.z_max)
+    x = _axis_weights(psf.spline, 2, xs, psf.x_min, psf.x_max)
+    y = _axis_weights(psf.spline, 1, ys, psf.y_min, psf.y_max)
+    depth = only(_axis_weights(psf.spline, 3, (z,), psf.z_min, psf.z_max))
     # One table of two dimensions, of the coefficients that the points touch, under their own indices.
     rows, columns = _reach(y), _reach(x)
-    mixed = _coefficient_plane(_MixedCoefficients(p), rows, columns, depth)
-    plane = similar(Interpolations.coefficients(grid), eltype(mixed), (rows, columns))
+    mixed = _coefficient_plane(coefs, rows, columns, depth, w, mix...)
+    plane = similar(coefs, eltype(mixed), (rows, columns))
     plane[rows, columns] = mixed
     return _spline_grid(plane, x, y, nothing, [dark || _off_table(x, psf.x_min, psf.x_max) for x in xs],
         [j for (j, y) in enumerate(ys) if _off_table(y, psf.y_min, psf.y_max)], 0.0)
@@ -151,8 +152,9 @@ Called as `psf(x, y, z)` it is the PSF of a dye that turns freely.
 # Notes
 - The photons of an emitter count as for a dye that turns freely. A dye that is fixed sends more or less of
   its light into the objective, and its image is that much brighter or darker: for NA 1.4 and a dye on a
-  coverslip in water, 0.92 times in the plane of the camera and 1.17 times along the axis. `VectorPSF(nₐ, λ, dipole)` is normalized to its own dipole, so the same `DipoleEmitter3D` has
-  another brightness there
+  coverslip in water, 0.92 times in the plane of the camera and 1.17 times along the axis.
+  `VectorPSF(nₐ, λ, dipole)` is normalized to its own dipole, so the same `DipoleEmitter3D` has another
+  brightness there
 - How strongly the laser excites a direction is not in that number, nor its polarization
 - A spline is least exact near its ends: let the z range start at 0 for a coverslip, and reach 1.5 steps
   deeper than the emitters
@@ -178,8 +180,7 @@ function DipoleSplinePSF(psf::AbstractPSF, x_range::AbstractRange, y_range::Abst
     _, depths... = _table_source(psf)
     z_range, imaged = _table_planes(psf, z_range, depths...)
     stacks = _sample_products(psf, x_range, y_range, z_range)
-    _warn_dropped_light(psf, _free_light(map(s -> view(s, :, :, imaged), stacks)),
-        x_range, y_range, z_range[imaged])
+    _warn_dropped_light(psf, _free_light(view(stacks, :, :, imaged, :)), x_range, y_range, z_range[imaged])
     return _dipole_tables(stacks, x_range, y_range, z_range, order, first(depths), _coverslip(psf))
 end
 
@@ -195,10 +196,9 @@ function DipoleSplinePSF(stacks::AbstractArray{<:Real,4}, x_range::AbstractRange
     expected = (length(y_range), length(x_range), length(z_range), 6)
     size(stacks) == expected || throw(DimensionMismatch("stacks have size $(size(stacks)), and the ranges " *
         "ask for $expected: [y, x, z, product] with the products xx, yy, zz, xy, xz, yz"))
-    six = ntuple(k -> view(stacks, :, :, :, k), 6)
-    _check_products(six)
-    _warn_stack_scale(_free_light(six), x_range, y_range)
-    return _dipole_tables(six, x_range, y_range, z_range, order)
+    _check_products(stacks)
+    _warn_stack_scale(_free_light(stacks), x_range, y_range)
+    return _dipole_tables(stacks, x_range, y_range, z_range, order)
 end
 
 function _check_has_fields(psf)
@@ -208,16 +208,17 @@ function _check_has_fields(psf)
         ". Make a DipoleSplinePSF from a VectorPSF made without a dipole, or from six stacks"))
 end
 
-_free_light(six) = six[1] .+ six[2] .+ six[3]
+_products(stacks) = ntuple(n -> view(stacks, :, :, :, n), 6)
+_free_light(stacks) = (six = _products(stacks); six[1] .+ six[2] .+ six[3])
 
 # At every sample the products of three fields form a matrix without a negative eigenvalue: no direction
 # has a negative intensity. A wrong order of the stacks breaks that. A thousandth of the brightest
 # sample, added to the squares, allows for rounding; then no leading minor is negative.
-function _check_products(six)
-    all(s -> all(isfinite, s), six) || throw(ArgumentError("The stacks hold values that are not finite"))
-    slack = maximum(s -> maximum(abs, s), six) / 1000
-    xx, yy, zz, xy, xz, yz = six
-    all(eachindex(six...)) do i
+function _check_products(stacks)
+    all(isfinite, stacks) || throw(ArgumentError("The stacks hold values that are not finite"))
+    slack = maximum(abs, stacks) / 1000
+    xx, yy, zz, xy, xz, yz = _products(stacks)
+    all(eachindex(xx, yy, zz, xy, xz, yz)) do i
         a, b, c, d, e, f = xx[i] + slack, yy[i] + slack, zz[i] + slack, xy[i], xz[i], yz[i]
         a >= 0 && a * b >= d^2 && a * (b * c - f^2) - d * (d * c - f * e) + e * (d * f - b * e) >= 0
     end || throw(ArgumentError("These stacks are not products of the fields of three dyes: some direction " *
@@ -225,29 +226,30 @@ function _check_products(six)
     return nothing
 end
 
-# The six products on the points of a table, [y, x, z] each.
+# The six products on the points of a table, [y, x, z, product].
 function _sample_products(psf, x_range, y_range, z_range)
-    stacks = ntuple(_ -> Array{Float64}(undef, length(y_range), length(x_range), length(z_range)), 6)
+    stacks = Array{Float64}(undef, length(y_range), length(x_range), length(z_range), 6)
     for (i, z) in enumerate(z_range)
         X, Y, Z = _dipole_field_grids(psf, x_range, y_range, z)
-        for (stack, (a, b)) in zip(stacks, ((X, X), (Y, Y), (Z, Z), (X, Y), (X, Z), (Y, Z)))
-            stack[:, :, i] .= dropdims(sum(_product.(a, b); dims=3); dims=3)
+        for (n, (a, b)) in enumerate(((X, X), (Y, Y), (Z, Z), (X, Y), (X, Z), (Y, Z)))
+            stacks[:, :, i, n] .= dropdims(sum(_product.(a, b); dims=3); dims=3)
         end
     end
     return stacks
 end
 
 function _dipole_tables(stacks, x_range, y_range, z_range, order, lowest=-Inf, coverslip=-Inf)
-    x, y, z = map(r -> convert(StepRangeLen{Float64}, r), (x_range, y_range, z_range))
-    splines = map(s -> _scaled_spline(Array{Float64}(s), order, y, x, z), stacks)
-    return DipoleSplinePSF{Float64,eltype(splines)}(splines, x, y, z,
+    # One type for all four ranges: Enzyme fails on a union of two.
+    x, y, z, products = map(r -> convert(StepRangeLen{Float64}, r), (x_range, y_range, z_range, 1:6))
+    spline = _scaled_spline(Array{Float64}(stacks), order, y, x, z, products)
+    return DipoleSplinePSF{Float64,typeof(spline)}(spline, x, y, z,
         first(x), last(x), first(y), last(y), max(first(z), lowest), last(z), order, coverslip)
 end
 
 # --- One table of the six ---
 
-# The samples a spline goes through.
-_samples(spline) = [spline.itp(Tuple(i)...) for i in CartesianIndices(size(spline))]
+# The samples the tables go through, [y, x, z, product].
+_samples(psf::DipoleSplinePSF) = [psf.spline.itp(Tuple(i)...) for i in CartesianIndices(size(psf.spline))]
 
 """
     SplinePSF(psf::DipoleSplinePSF, dipole::DipoleVector; constraint::Real=1)
@@ -259,19 +261,14 @@ the direction: it holds more or less than that of a dye that turns freely, see [
 """
 SplinePSF(psf::DipoleSplinePSF, dipole::DipoleVector; constraint::Real=1) =
     SplinePSF(psf, DipoleMoments(dipole; constraint))
-SplinePSF(psf::DipoleSplinePSF, moments::DipoleMoments) = _one_table(_for_dye(psf, moments))
-function _one_table(p::_TableView)
-    psf = p.psf
-    mixed = zeros(size(first(psf.splines)))
-    foreach((w, spline) -> _add_samples!(mixed, w, spline), p.mix, _mixed_splines(p))
+SplinePSF(psf::DipoleSplinePSF, moments::DipoleMoments) = _one_table(psf, _mixing(moments)...)
+function _one_table(psf, mix::Vararg{Real,N}) where {N}
+    mixed = zeros(size(psf.spline)[1:3])
+    for n in 1:N, i in CartesianIndices(mixed)
+        mixed[i] += mix[n] * psf.spline.itp(Tuple(i)..., n)
+    end
     mixed .= max.(mixed, 0)
     return _table_3d(mixed, psf.x_range, psf.y_range, psf.z_range, psf.interp_order, psf.z_min, psf.coverslip)
-end
-function _add_samples!(sum, w, spline)
-    for i in CartesianIndices(sum)
-        sum[i] += w * spline.itp(Tuple(i)...)
-    end
-    return sum
 end
 
 function Base.show(io::IO, psf::DipoleSplinePSF)

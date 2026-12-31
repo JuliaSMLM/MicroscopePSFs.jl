@@ -31,6 +31,16 @@ MicroscopePSFs.dipole_moments(e::ManualEmitter) = DipoleMoments(e.direction; con
 struct OwnPixelsPSF <: AbstractPSF end
 struct OwnDirectionsPSF <: AbstractPSF end
 MicroscopePSFs.supports_dipoles(::OwnDirectionsPSF) = true
+# One that says it draws directions and has nothing that does.
+struct ClaimedPSF <: AbstractPSF end
+MicroscopePSFs.supports_dipoles(::ClaimedPSF) = true
+(::ClaimedPSF)(x::Real, y::Real) = GaussianPSF(0.13)(x, y)
+struct FlatEmitter <: SMLMData.AbstractEmitter
+    x::Float64
+    y::Float64
+    photons::Float64
+end
+MicroscopePSFs.dipole_moments(::FlatEmitter) = DipoleMoments(DipoleVector(1.0, 0.0, 1.0))
 function MicroscopePSFs.integrate_pixels!(result::AbstractMatrix{T}, ::Union{OwnPixelsPSF,OwnDirectionsPSF},
         x::AbstractVector, y::AbstractVector, e::SMLMData.AbstractEmitter; threaded = true, sampling = 2) where {T<:Real}
     return result .= integrate_pixels(GaussianPSF(0.13), x, y, Emitter2D(e.x, e.y, e.photons); sampling)
@@ -43,6 +53,7 @@ end
     camera = IdealCamera(20, 20, 0.1)
     apart(a, b) = maximum(abs, a - b) / maximum(abs, b)    # of the brightest pixel
     quiet(f) = with_logger(f, NullLogger())
+    at_point(psf, e, x, y, z) = M._intensity(psf, x, y, z, M._dye_weights(psf, dipole_moments(e))...)
     # The light a fixed dye sends into the pupil over that of a dye that turns freely, from the energy
     # of pupils that are not normalized.
     function light(psf, dipole)
@@ -81,6 +92,14 @@ end
                 (NaN, 0.5, 0.5, 0, 0, 0))
             @test_throws r"not the second moments" DipoleMoments(wrong...)
         end
+        # A long average in single precision has a trace that is off by more than one rounding.
+        total = zeros(Float32, 6)
+        for p in directions(20000, 23)
+            total .+= Float32.(six(DipoleMoments(p)))
+        end
+        average = DipoleMoments((total ./ 20000)...)
+        @test average isa DipoleMoments{Float32}
+        @test average.xx ≈ 1 / 3 atol = 0.01
     end
 
     @testset "Emitters" begin
@@ -165,6 +184,12 @@ end
                 integrate_pixels(GaussianPSF(0.13), small, list(Emitter3D(x, 0.5, 0.1, 100.0)))
         end
         @test_logs (:warn, r"does not say which dipole") integrate_pixels(OwnPixelsPSF(), small, DipoleEmitter3D(0.5, 0.5, 0.1, 100.0, d))
+        # A type that claims to draw directions and has no pixels of its own would draw them all alike.
+        @test_throws r"ClaimedPSF, and it has no integrate_pixels!" integrate_pixels(ClaimedPSF(), small, dye(0.5, 1.0))
+        @test integrate_pixels(ClaimedPSF(), small, dye(0.5, 0.0)) == integrate_pixels(ClaimedPSF(), small, Emitter2D(0.5, 0.5, 100.0))
+        for psf in (free, tables)
+            @test_throws r"requires.* z-coordinate" integrate_pixels(psf, small, FlatEmitter(0.5, 0.5, 100.0))
+        end
         @test_logs integrate_pixels(GaussianPSF(0.13), small, DipoleEmitter3D(0.5, 0.5, 0.1, 100.0, d; constraint = 0))
         # An emitter type of another package has the image of the DipoleEmitter3D of the same direction.
         for psf in (free, tables, quiet(() -> PlanePSF(tables; dz = 0.05))), g in (0.3, 1.0)
@@ -196,8 +221,7 @@ end
                 @test apart(wobble(0), turning) < 1.0e-14
                 @test apart(wobble(0.6), 0.6 * image + 0.4 * turning) < 1.0e-13
                 # At single points too.
-                view = M._for_dye(psf, dipole_moments(e))
-                @test view(0.1, -0.05, z) ≈ light(psf, p) * own(0.1, -0.05, z)
+                @test at_point(psf, e, 0.1, -0.05, z) ≈ light(psf, p) * own(0.1, -0.05, z)
             end
         end
         @test 1.1 < light(free, DipoleVector(0, 0, 1)) < 1.25
@@ -244,7 +268,7 @@ end
             # The same light as one table for this direction, in every way to ask for it.
             single = SplinePSF(tables, p)
             @test apart(integrate_pixels(single, camera, plain), image) < 1.0e-13
-            @test M._for_dye(tables, dipole_moments(e))(0.13, -0.21, z) ≈ single(0.13, -0.21, z)
+            @test at_point(tables, e, 0.13, -0.21, z) ≈ single(0.13, -0.21, z)
             @test apart(integrate_pixels(tables, camera, e; sampling = 1), integrate_pixels(single, camera, plain; sampling = 1)) < 1.0e-13
             @test apart(integrate_pixels(tables, camera, e; support = 0.5), integrate_pixels(single, camera, plain; support = 0.5)) < 1.0e-13
         end
@@ -307,6 +331,35 @@ end
             @test apart(integrate_pixels(coarse, camera, e), integrate_pixels(free, camera, e)) < 0.1
         end
         @test_throws r"order 2 not supported" DipoleSplinePSF(free, X, X, depths; order = 2)
+        # Samples far apart make a spline that dips below zero. The dips are cut from the mixture, in pixels, at
+        # points and from pixel centers, and not from the products alone.
+        sparse = quiet(() -> DipoleSplinePSF(free, -2.0:0.2:2.0, -2.0:0.2:2.0, 0.0:0.1:0.5))
+        e = DipoleEmitter3D(1.0, 1.0, 0.0, 1000.0, DipoleVector(1.0, 0.0, 0.0))
+        weights = M._mixing(dipole_moments(e))
+        uncut(x, y) = sum(weights[n] * sparse.spline(y, x, 0.0, n) for n in 1:6)
+        points = -1.0:0.04:1.0
+        lowest = argmin(((x, y),) -> uncut(x, y), Iterators.product(points, points))
+        @test uncut(lowest...) < -1.0e-3
+        @test at_point(sparse, e, lowest..., 0.0) == 0
+        tiny = IdealCamera(100, 100, 0.02)
+        for sampling in (nothing, 1)
+            image = integrate_pixels(sparse, tiny, e; sampling)
+            @test minimum(image) == 0 && count(iszero, image) > 10
+        end
+        # A narrow table says what it loses, for the planes it images, as a SplinePSF does.
+        @test_logs (:warn, r"holds .* percent of the light") DipoleSplinePSF(free, -0.3:0.05:0.3, -0.3:0.05:0.3, 0.0:0.1:0.3)
+        # Its default planes are as close as those of the tables it is made from.
+        fine = quiet(() -> DipoleSplinePSF(free, -1.0:0.1:1.0, -1.0:0.1:1.0, 0.0:0.02:0.4))
+        @test step(quiet(() -> SplinePSF(fine; axial_range = 0.4)).z_range) ≈ 0.02
+        # At an end of the tables the derivative is that from inside.
+        for (u, inside) in ((tables.x_max, -1), (tables.x_min, 1))
+            slope = ForwardDiff.derivative(x -> tables(x, 0.1, 0.2), u)
+            @test !iszero(slope)
+            @test slope ≈ ForwardDiff.derivative(x -> tables(x, 0.1, 0.2), u + inside * 1.0e-9) rtol = 1.0e-4
+        end
+        @test !iszero(ForwardDiff.derivative(z -> tables(0.1, 0.1, z), tables.z_max))
+        @test_throws r"no field" amplitude(tables, 0.0, 0.0, 0.1)
+        @test_throws r"no field" integrate_pixels_amplitude(tables, camera, Emitter3D(1.0, 1.0, 0.1, 1.0))
         # The ranges of the keywords are those of a SplinePSF.
         small = VectorPSF(1.2, 0.6; n_medium = 1.33, grid_size = 32)
         made, single = quiet(() -> (DipoleSplinePSF(small; lateral_step = 0.1), SplinePSF(small; lateral_step = 0.1)))
@@ -341,7 +394,7 @@ end
         source = VectorPSF(1.2, 0.6; n_medium = 1.33, grid_size = 32)
         x, y, z = -1.0:0.1:1.0, -1.2:0.1:1.2, 0.0:0.1:0.4
         made = quiet(() -> DipoleSplinePSF(source, x, y, z))
-        stacks = stack(M._samples, made.splines)
+        stacks = M._samples(made)
         @test size(stacks) == (25, 21, 5, 6)
         again = @test_logs DipoleSplinePSF(stacks, x, y, z)
         e = DipoleEmitter3D(1.0, 1.1, 0.23, 1000.0, DipoleVector(1.0, -1.0, 0.7); constraint = 0.9)
@@ -349,8 +402,7 @@ end
         # A blur of the image, here with the next samples along x, blurs the image of every direction.
         blurred = copy(stacks)
         blurred[:, 2:(end - 1), :, :] .= (stacks[:, 1:(end - 2), :, :] .+ 2 .* stacks[:, 2:(end - 1), :, :] .+ stacks[:, 3:end, :, :]) ./ 4
-        smooth = M._for_dye(DipoleSplinePSF(blurred, x, y, z; order = 1), dipole_moments(e))
-        sharp = M._for_dye(DipoleSplinePSF(stacks, x, y, z; order = 1), dipole_moments(e))
+        smooth, sharp = (SplinePSF(DipoleSplinePSF(s, x, y, z; order = 1), dipole_moments(e)) for s in (blurred, stacks))
         @test smooth(0.2, 0.1, 0.2) ≈ (sharp(0.1, 0.1, 0.2) + 2 * sharp(0.2, 0.1, 0.2) + sharp(0.3, 0.1, 0.2)) / 4
         @test_throws r"\[y, x, z, product\]" DipoleSplinePSF(stacks, y, x, z)
         @test_throws DimensionMismatch DipoleSplinePSF(stacks[:, :, :, 1:3], x, y, z)
@@ -361,6 +413,16 @@ end
         # Three products that fit in pairs and not together: along (1, 1, 1) the intensity would be negative.
         three = zeros(size(stacks)); three[:, :, :, 1:3] .= 1 / 3; three[:, :, :, 4:6] .= -0.3
         @test_throws r"not products of the fields" DipoleSplinePSF(three, x, y, z)
+        # Two negative squares give a determinant of the right sign.
+        negative = zeros(size(stacks)); negative[:, :, :, 1:3] .= 1 / 3; negative[2, 3, 4, 2:3] .= -0.3
+        @test_throws r"not products of the fields" DipoleSplinePSF(negative, x, y, z)
+        # Each product of two axes alone can be too large for them.
+        for n in 4:6
+            large = zeros(size(stacks)); large[:, :, :, 1:3] .= 1 / 3; large[4, 5, 3, n] = 0.4
+            @test_throws r"not products of the fields" DipoleSplinePSF(large, x, y, z)
+            large[4, 5, 3, n] = 0.3
+            @test @test_logs(DipoleSplinePSF(large ./ 4, x, y, z)) isa DipoleSplinePSF
+        end
         broken = copy(stacks); broken[3, 3, 3, 2] = NaN
         @test_throws r"not finite" DipoleSplinePSF(broken, x, y, z)
         @test_logs (:warn, r"density per μm²") DipoleSplinePSF(100 .* stacks, x, y, z)
@@ -406,13 +468,30 @@ end
         same(a, b) = all(a.vector_pupils[k].Ex.field == b.vector_pupils[k].Ex.field &&
             a.vector_pupils[k].Ey.field == b.vector_pupils[k].Ey.field for k in 1:3)
         mktempdir() do dir
+            # Only a file of an earlier version is repaired, which may be one of 0.5.6 loaded and saved again.
+            function saved(psf, version = nothing)
+                file = save_psf(joinpath(dir, "free.h5"), psf)
+                isnothing(version) || h5open(file, "r+") do f
+                    HDF5.delete_attribute(f, "io_version")
+                    isempty(version) || (attributes(f)["io_version"] = version)
+                end
+                return load_psf(file)
+            end
             for (na, n) in ((1.4, 1.33), (1.49, 1.33), (0.8, 1.33), (1.33, 1.33), (1.45, 1.518))
                 psf = VectorPSF(na, 0.6; n_medium = n, base_zernike = aberration, grid_size = 32)
-                @test same(load_psf(save_psf(joinpath(dir, "free.h5"), psf)), psf)
+                @test same(saved(psf), psf) && same(saved(psf, "1.1.0"), psf)
                 reversed = deepcopy(psf)
                 reversed.vector_pupils[3].Ex.field .*= -1
                 reversed.vector_pupils[3].Ey.field .*= -1
-                @test same(load_psf(save_psf(joinpath(dir, "free.h5"), reversed)), psf)
+                @test same(saved(reversed), reversed)
+                @test same(saved(reversed, "1.1.0"), psf) && same(saved(reversed, "1.0.0"), psf) && same(saved(reversed, ""), psf)
+                @test same(saved(PlanePSF(reversed; dz = 0.1), "1.1.0").psf, psf)
+                # Fields mirrored along x are those of no version, and stay.
+                mirrored = deepcopy(psf)
+                for v in mirrored.vector_pupils, field in (v.Ex.field, v.Ey.field)
+                    reverse!(field; dims = 2)
+                end
+                @test same(saved(mirrored, "1.1.0"), mirrored)
             end
             # Pupils that pass only light past the critical angle, or along one axis, tell the sign too.
             for N in (16, 17, 24, 48, 64), na in (1.2, 1.49), open in (

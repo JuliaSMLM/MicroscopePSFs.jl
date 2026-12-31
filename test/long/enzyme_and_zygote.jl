@@ -6,6 +6,12 @@
 using MicroscopePSFs, Test
 using ForwardDiff, Enzyme, Zygote
 
+# Globals that are not constant, as in a script: Julia then looks the call of `integrate_pixels` up when it
+# runs. Forward mode ended Julia there when each of the six tables was an array of its own.
+script_camera = IdealCamera(8, 8, 0.1)
+script_dye(z) = DipoleEmitter3D(0.41, 0.39, z, 1.0, DipoleVector(0.7, 0.2, 0.6); constraint = 0.9)
+script_pixel(psf) = z -> integrate_pixels(psf, script_camera, script_dye(z); threaded = false)[4, 5]
+
 @testset "Enzyme and Zygote" verbose = true begin
     source(x, y, z) = 1 + 0.3sin(2x + 0.4) + 0.2cos(3y - 0.3) * (1 + x) + 0.4z + 0.3x * y * z
     lateral, axial = -0.6:0.05:0.6, -0.5:0.1:0.7
@@ -44,6 +50,13 @@ using ForwardDiff, Enzyme, Zygote
             expected = ForwardDiff.derivative(loss, at)
             forward = autodiff(set_runtime_activity(Forward), Const(loss), Duplicated(at, 1.0))
             reverse = autodiff(set_runtime_activity(Reverse), Const(loss), Active, Active(at))
+            @test only(forward) ≈ expected rtol = 1.0e-6
+            @test reverse[1][1] ≈ expected rtol = 1.0e-6
+        end
+        for psf in (tables, free, PlanePSF(tables; dz = 0.1))
+            expected = ForwardDiff.derivative(script_pixel(psf), 0.21)
+            forward = autodiff(set_runtime_activity(Forward), Const(script_pixel(psf)), Duplicated(0.21, 1.0))
+            reverse = autodiff(set_runtime_activity(Reverse), Const(script_pixel(psf)), Active, Active(0.21))
             @test only(forward) ≈ expected rtol = 1.0e-6
             @test reverse[1][1] ≈ expected rtol = 1.0e-6
         end

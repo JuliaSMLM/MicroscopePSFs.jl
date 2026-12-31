@@ -46,6 +46,10 @@ alike.
 
 The ranges follow the rules of a `SplinePSF`, those at the coverslip included.
 
+Tables made through an `AnalyzerPSF` hold the light of that polarization alone, about half. Draw each polarization from its own
+tables with the photons of the dye. A channel of a [`MultiChannelPSF`](multichannel.md) must hold all the light, so do not put
+them into one.
+
 ## Emitters with a direction
 
 ```julia
@@ -94,6 +98,7 @@ without aberrations and a wavelength of 0.6 μm:
 
 | Objective and sample | Depth | Freely turning: light over `photons` | In the plane, over that | 45° | Along the axis |
 |:------|:---|:---|:---|:---|:---|
+| NA 0.8, water | any | 1 | 1.36 | 0.82 | 0.28 |
 | NA 1.2, water | any | 1 | 1.15 | 0.92 | 0.70 |
 | NA 1.4, water | 0 | 1 | 0.92 | 1.04 | 1.17 |
 | NA 1.4, water | 0.6 μm | 0.71 | 1.01 | 1.00 | 0.99 |
@@ -106,7 +111,8 @@ camera or the table. The third column is that of any `VectorPSF` with an NA abov
 for a dye at the coverslip and collects less from deeper ones, see [Normalization](../conventions.md#Normalization).
 
 - `VectorPSF(nₐ, λ, dipole)` is normalized to its own dipole instead, at the coverslip. The same `DipoleEmitter3D` therefore
-  has another brightness there than from a `DipoleSplinePSF` or a `VectorPSF` made without a dipole.
+  has two brightnesses. From a `DipoleSplinePSF`, or a `VectorPSF` made without a dipole, it is that of
+  `VectorPSF(nₐ, λ, dipole)` times the value of its direction in the row for depth 0, whatever its own depth.
 - Neither the polarization of the laser nor how strongly it excites a direction is in `photons`. Put them into the photons of
   each emitter.
 - Nor is the change of what a dye emits in total close to the glass, which no PSF of this package holds.

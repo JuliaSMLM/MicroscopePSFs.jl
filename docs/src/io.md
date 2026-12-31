@@ -149,7 +149,7 @@ This format is designed to be portable and future-proof.
 Loading requires file format version 1.0.0 or later. Files with a major format
 version above 1 load with a warning that some features may not be supported.
 
-Current I/O version: v1.1.0
+Current I/O version: v1.2.0
 
 ## Multi-channel and wrapper layout
 

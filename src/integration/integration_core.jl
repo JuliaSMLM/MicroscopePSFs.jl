@@ -218,7 +218,11 @@ _check_dipole(psf::AbstractPSF, emitter::AbstractEmitter) =
     _check_dipole(psf, emitter, dipole_moments(emitter))
 _check_dipole(::AbstractPSF, ::AbstractEmitter, ::Nothing) = nothing
 function _check_dipole(psf::AbstractPSF, emitter::AbstractEmitter, own::DipoleMoments)
-    supports_dipoles(psf) && return nothing
+    if supports_dipoles(psf)
+        has_z_coordinate(emitter) || !supports_3d(psf) || throw(ArgumentError(
+            "An emitter with a direction requires a z-coordinate for this PSF"))
+        return nothing
+    end
     model = _psf_dipole(psf)
     if ismissing(model) || isnothing(model)
         _turns_freely(own) && return nothing
@@ -259,9 +263,6 @@ function _image_type(emitters::AbstractVector)
     isconcretetype(eltype(emitters)) && return T
     return foldl((T, e) -> _with_derivatives(T, _image_type(e)), emitters; init=T)
 end
-
-# The PSF as the dye of one emitter sees it: itself where it has one image for all.
-_for_dye(psf::AbstractPSF, moments) = psf
 
 """
     _integrate_pixels_core!(
@@ -431,11 +432,11 @@ function _integrate_pixels_generic!(
     threaded::Bool=true
 )
     _check_emitter(psf, emitter)
-    f === _intensity && (psf = _for_dye(psf, dipole_moments(emitter)))
+    mix = f === _intensity ? _dye_weights(psf, dipole_moments(emitter)) : ()
     if supports_3d(psf) && has_z_coordinate(emitter)
         # An integer z becomes floating point, as the lateral coordinates do.
         return _integrate_pixels_at!(result, f, psf, pixel_edges_x, pixel_edges_y,
-            emitter.x, emitter.y, sampling, threaded, _float_coordinate(emitter.z))
+            emitter.x, emitter.y, sampling, threaded, _float_coordinate(emitter.z), mix...)
     end
     return _integrate_pixels_at!(result, f, psf, pixel_edges_x, pixel_edges_y,
         emitter.x, emitter.y, sampling, threaded)
@@ -448,7 +449,7 @@ _all_finite(edges_x, edges_y, position::Vararg{Real}) =
     all(isfinite, edges_x) && all(isfinite, edges_y) && all(isfinite, position)
 
 # Exactly where the PSF allows it, on the grid of all rule points where it has one, and point
-# by point otherwise.
+# by point otherwise. `z` is the depth, if there is one, followed by the weights of `_dye_weights`.
 function _integrate_pixels_at!(result, f, psf, pixel_edges_x, pixel_edges_y,
         emitter_x, emitter_y, sampling, threaded, z::Vararg{Real,N}) where {N}
     if f === _intensity && sampling != 1 && _has_exact_pixels(psf, z...) &&

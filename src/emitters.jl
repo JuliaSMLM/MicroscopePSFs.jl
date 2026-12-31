@@ -218,7 +218,7 @@ struct DipoleMoments{T<:Real}
     function DipoleMoments{T}(xx::Real, yy::Real, zz::Real, xy::Real, xz::Real, yz::Real) where {T<:Real}
         six = map(m -> float(_primal(m)), (xx, yy, zz, xy, xz, yz))
         rounding = maximum(m -> Float64(eps(typeof(m))), six)
-        _check_moments(map(Float64, six)..., max(1e-6, 8 * rounding))
+        _check_moments(map(Float64, six)..., max(1e-4, 8 * rounding))
         return new{T}(xx, yy, zz, xy, xz, yz)
     end
 end
@@ -244,7 +244,8 @@ _turns_freely(m::DipoleMoments) = all(d -> abs(_primal(d)) <= 1e-6,
     (m.xx - 1 / 3, m.yy - 1 / 3, m.zz - 1 / 3, m.xy, m.xz, m.yz))
 
 # Averages of products of the components of unit vectors: their trace is 1, and no combination of
-# directions has a negative average square, so no principal minor is negative.
+# directions has a negative average square, so no principal minor is negative. The tolerance is that
+# of a long sum in single precision.
 function _check_moments(xx, yy, zz, xy, xz, yz, tolerance)
     all(isfinite, (xx, yy, zz, xy, xz, yz)) && abs(xx + yy + zz - 1) <= tolerance &&
         min(xx, yy, zz) >= -tolerance &&

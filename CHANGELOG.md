@@ -16,10 +16,11 @@ Changes a caller has to act on. Full notes for every version are on the
   `DipoleEmitter3D` in its own `integrate_pixels!` needs `supports_dipoles(::MyPSF) = true`: without it that emitter warns.
 - `integrate_pixels` refuses a `DipoleEmitter3D` that is not the dipole of its PSF also where the emitter is out of reach of
   the camera; the image was dark.
-- Loading a `VectorPSF` that was made without a dipole and saved by 0.5.6 or older reverses its stored field of the
-  dye along z, which those versions had with the wrong sign. No image of that PSF changes. A 4Pi PSF that pairs it
-  with an arm of a later version was wrong and is now right. A PSF of a fixed, tilted dipole from such a
-  file is still to be made anew.
+- Loading a `VectorPSF` that was made without a dipole by 0.5.6 or older, also one saved again since, reverses its
+  stored field of the dye along z, which those versions had with the wrong sign. No image of that PSF changes. A 4Pi PSF
+  that pairs it with an arm of a later version was wrong and is now right. A PSF of a fixed, tilted dipole from such a
+  file is still to be made anew. Files now carry the format version 1.2.0; earlier versions of the package read them, but for
+  a `DipoleSplinePSF`.
 
 ## [0.5.8] - 2026-12-25
 

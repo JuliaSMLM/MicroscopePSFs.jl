@@ -142,20 +142,23 @@ function _table_3d(psf_stack, x_range, y_range, z_range, order, lowest=-Inf, cov
         grid_copy, order, _least(grid_copy), coverslip)
 end
 
-# The B-spline of the given order through the samples of `grid`, which it may keep.
+# The B-spline of the given order through the samples of `grid`, which it may keep. A fourth axis holds
+# several images and is not interpolated.
 function _scaled_spline(grid, order, ranges...)
     if order == 3  # Cubic interpolation (most common case)
-        itp = interpolate(grid, BSpline(Cubic(Line(OnGrid()))))
+        itp = _interpolant(grid, BSpline(Cubic(Line(OnGrid()))))
     elseif order == 1  # Linear interpolation
-        itp = interpolate(grid, BSpline(Linear()))
+        itp = _interpolant(grid, BSpline(Linear()))
     elseif order == 0  # Constant interpolation
-        itp = interpolate(grid, BSpline(Constant()))
+        itp = _interpolant(grid, BSpline(Constant()))
     else
         throw(ArgumentError("Interpolation order $order not supported. Use 0 (constant), 1 (linear), or 3 (cubic)"))
     end
     # The scale function expects individual ranges, not a tuple
     return scale(itp, ranges...)
 end
+_interpolant(grid, kind) = interpolate(grid, kind)
+_interpolant(grid::AbstractArray{<:Any,4}, kind) = interpolate(grid, (kind, kind, kind, NoInterp()))
 
 # The first plane to sample when plane i is the first at or above the coverslip, `glass`. A cubic
 # spline is off by 1 to 2 percent of the peak within 1.5 steps of its first plane, so the table starts
@@ -580,10 +583,14 @@ struct _SplineGrid{T,L,V,X,Y,Z,C}
 end
 Base.eltype(::_SplineGrid{T}) where {T} = T
 
+# A table is interpolated alike along y, x and z. One of several images has a fourth axis, without.
+_axis_flag(flag) = flag
+_axis_flag(flags::Tuple) = first(flags)
+
 # Coefficients a coordinate touches along axis d and their weights, as Interpolations takes
 # them when it evaluates one point.
 function _axis_weights(spline, d, coordinates)
-    nodes, flag, range = axes(spline, d), Interpolations.itpflag(spline), spline.ranges[d]
+    nodes, flag, range = axes(spline, d), _axis_flag(Interpolations.itpflag(spline)), spline.ranges[d]
     return map(coordinates) do u
         t = clamp(Interpolations.coordlookup(range, u), first(nodes), last(nodes))
         only(Interpolations.weightedindexes(
@@ -686,7 +693,7 @@ _area_right(::_Cubics, u) = u < 1 ? 0.5 + u * (2 / 3 - u^2 / 3 + u^3 / 8) :
 # For every pixel along axis d, the coefficients whose B-splines reach into it, and in the same
 # column of the matrix the integral of each over the part of the pixel inside the table.
 function _pixel_weights(spline, d, edges, center, lo, hi)
-    flag, range, nodes = Interpolations.itpflag(spline), spline.ranges[d],
+    flag, range, nodes = _axis_flag(Interpolations.itpflag(spline)), spline.ranges[d],
         axes(Interpolations.coefficients(spline), d)
     width, scale = _half_width(flag), abs(Float64(step(range)))
     at = map(edges) do edge
@@ -708,11 +715,12 @@ end
 # Summed over depth first, then over y, then over x, as in `_SplineGrid`.
 _exact_pixels!(result, psf::SplinePSF, edges_x, edges_y, x₀, y₀, z::Vararg{Real,N}) where {N} =
     _table_pixels!(result, psf, psf.spline, Interpolations.coefficients(psf.spline), psf.least,
-        edges_x, edges_y, x₀, y₀, z...)
+        edges_x, edges_y, x₀, y₀, z)
 
-# `psf` has the ends of the table, `spline` its grid, and `coefs` the coefficients to sum.
-function _table_pixels!(result, psf, spline, coefs, least, edges_x, edges_y, x₀, y₀,
-        z::Vararg{Real,N}) where {N}
+# `psf` has the ends of the table, `spline` its grid, and `coefs` the coefficients to sum, or on a fourth
+# axis those of several images with a weight in `mix` for each.
+function _table_pixels!(result, psf, spline, coefs, least, edges_x, edges_y, x₀, y₀, z::Tuple,
+        mix::Vararg{Real,N}) where {N}
     fill!(result, 0)
     depth = ndims(spline) == 3 && isempty(z) ? (0.0,) : z
     any(z -> _off_table(z, psf.z_min, psf.z_max), depth) && return result
@@ -720,7 +728,7 @@ function _table_pixels!(result, psf, spline, coefs, least, edges_x, edges_y, x�
     rows, wy = _pixel_weights(spline, 1, edges_y, y₀, psf.y_min, psf.y_max)
     (all(isempty, columns) || all(isempty, rows)) && return result
     plane = _coefficient_plane(coefs, _span(rows), _span(columns),
-        ndims(spline) == 2 ? nothing : only(_axis_weights(spline, 3, depth, psf.z_min, psf.z_max)))
+        isempty(depth) ? nothing : only(_axis_weights(spline, 3, depth, psf.z_min, psf.z_max)), mix...)
     return _sum_table!(result, plane, rows, wy, columns, wx, least)
 end
 # From the first to the last coefficient in reach of any pixel. (Enzyme cannot take a `filter` here.)

@@ -212,7 +212,8 @@ wobbling. With `E_x`, `E_y` and `E_z` the fields of dyes along the axes, they ho
 `E_x⋅E_x'`, `E_y⋅E_y'`, `E_z⋅E_z'`, `E_x⋅E_y'`, `E_x⋅E_z'` and `E_y⋅E_z'`.
 
 # Fields
-- `splines`: The six B-spline interpolations, in the order xx, yy, zz, xy, xz, yz
+- `spline`: The B-spline interpolation of `[y, x, z, product]`, with the products in the order xx, yy,
+  zz, xy, xz, yz and no interpolation between them
 - `x_range`, `y_range`, `z_range`: Coordinates of the samples in microns
 - `x_min`, `x_max`, `y_min`, `y_max`, `z_min`, `z_max`: Ends of the tables; `z_min` may lie above the
   first sample, see `SplinePSF`
@@ -220,7 +221,7 @@ wobbling. With `E_x`, `E_y` and `E_z` the fields of dyes along the axes, they ho
 - `coverslip`: z of the coverslip where the light depends on the depth above it, otherwise `-Inf`
 """
 struct DipoleSplinePSF{T<:AbstractFloat, IT<:AbstractInterpolation} <: Abstract3DPSF{T}
-    splines::NTuple{6,IT}
+    spline::IT
     x_range::StepRangeLen{T}
     y_range::StepRangeLen{T}
     z_range::StepRangeLen{T}
@@ -233,14 +234,6 @@ struct DipoleSplinePSF{T<:AbstractFloat, IT<:AbstractInterpolation} <: Abstract3
     interp_order::Int
     coverslip::T
 end
-
-# A PSF as one dye sees it: `mix` weighs the products of the fields of dyes along the axes, in the
-# order xx, yy, zz, xy, xz, yz, or the first three alone for a dye that turns freely.
-struct _DyeView{T<:AbstractFloat, P<:AbstractPSF, N, W<:Real} <: Abstract3DPSF{T}
-    psf::P
-    mix::NTuple{N,W}
-end
-const _TableView{T<:AbstractFloat, P<:DipoleSplinePSF, N, W<:Real} = _DyeView{T,P,N,W}
 
 # The last fields may be left out: `least` follows from the grid.
 _least(grid) = float(eltype(grid))(any(<(0), grid) ? -Inf : 0)

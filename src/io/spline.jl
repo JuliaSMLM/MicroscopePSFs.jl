@@ -103,8 +103,9 @@ function _save_psf_impl(file::_H5Parent, psf::DipoleSplinePSF)
     _io_save_range(params, "z_range", psf.z_range)
     _io_save_depths(params, psf)
     data = create_group(file, "data")
-    for (name, spline) in zip(_PRODUCTS, psf.splines)
-        data[name] = _samples(spline)
+    samples = _samples(psf)
+    for (n, name) in enumerate(_PRODUCTS)
+        data[name] = samples[:, :, :, n]
     end
 end
 
@@ -118,7 +119,7 @@ function _load_psf_impl(file::_H5Parent, ::Type{DipoleSplinePSF})
     _io_check_required_fields(params, ["interp_order"])
     _io_check_required_fields(data, _PRODUCTS)
     ranges = map(name -> _io_load_range(params, name), ("x_range", "y_range", "z_range"))
-    stacks = map(name -> read(data[name]), _PRODUCTS)
+    stacks = stack(name -> read(data[name]), _PRODUCTS)
     _check_products(stacks)
     return _dipole_tables(stacks, ranges...,
         read(params["interp_order"]), _io_load_depths(params)...)

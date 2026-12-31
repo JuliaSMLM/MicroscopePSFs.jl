@@ -61,7 +61,7 @@ part4_fields(p::VectorPupilFunction) = [copy(p.Ex.field), copy(p.Ey.field)]
                 loaded = @test_logs min_level=Logging.Warn load_psf(path)
                 @test part4_fields(loaded) == original_fields
                 h5open(path, "r") do f
-                    @test read(attributes(f)["io_version"]) == "1.1.0"
+                    @test read(attributes(f)["io_version"]) == "1.2.0"
                 end
                 if !(p isa MultiChannelPSF)
                     @test loaded(0.1, -0.2, 0.3) == p(0.1, -0.2, 0.3)

@@ -21,7 +21,7 @@ part5_fields(p::VectorPupilFunction) = (copy(p.Ex.field), copy(p.Ey.field))
             for _ in 1:2
                 save_psf(path, p)
                 h5open(path, "r") do f
-                    @test read(attributes(f)["io_version"]) == "1.1.0"
+                    @test read(attributes(f)["io_version"]) == "1.2.0"
                 end
                 p = @test_logs min_level=Logging.Warn load_psf(path)
                 @test part5_fields(p) == original
